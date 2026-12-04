@@ -12,7 +12,7 @@ group (see realtime.consumers.PuzzleConsumer.chat_message).
 import logging
 import re
 import time
-from datetime import datetime
+from datetime import datetime, timedelta
 
 from asgiref.sync import async_to_sync
 from channels.layers import get_channel_layer
@@ -35,6 +35,12 @@ HISTORY_LIMIT = 100
 # Don't refetch an empty channel's history more than this often.
 BACKFILL_COOLDOWN_SECONDS = 10 * 60
 MAX_CONTENT_LENGTH = 2000
+# A Cardboard message still pending after this long is treated as stuck: the
+# page offers "Retry", and the retry endpoint accepts it.
+STALE_PENDING_SECONDS = 20
+# How long send_chat_message holds its per-message lock (longer than the
+# task's time limit, so a killed task's lock still expires).
+SEND_LOCK_SECONDS = 90
 
 
 def chat_group(puzzle_id):
@@ -332,10 +338,53 @@ def create_outgoing(puzzle, user, content, nonce=""):
     return message
 
 
+def mark_failed(message):
+    message.status = ChatMessage.Status.FAILED
+    message.save(update_fields=["status"])
+    broadcast(message)
+    return message
+
+
+def queue_send(message):
+    """Queues the Discord send. If the task queue can't be reached, the
+    message fails now rather than sitting at "Sending…" forever."""
+    from chat.tasks import send_chat_message
+
+    try:
+        send_chat_message.delay(message.id)
+    except Exception:
+        logger.exception("Couldn't queue chat message %s for sending", message.id)
+        mark_failed(message)
+
+
+def can_retry(message):
+    """Failed messages, and ones stuck pending (say a lost task), can be
+    sent again. send_chat_message's lock and status check keep a late
+    original task and the retry from both posting."""
+    if message.source != ChatMessage.Source.CARDBOARD:
+        return False
+    if message.status == ChatMessage.Status.FAILED:
+        return True
+    return (
+        message.status == ChatMessage.Status.PENDING
+        and timezone.now() - message.created_at
+        >= timedelta(seconds=STALE_PENDING_SECONDS)
+    )
+
+
+def retry(message):
+    message.status = ChatMessage.Status.PENDING
+    message.save(update_fields=["status"])
+    broadcast(message)
+    transaction.on_commit(lambda: queue_send(message))
+    return message
+
+
 def deliver(message):
     """Posts a pending Cardboard message to Discord through the channel's
     webhook (making one if needed, and once more if Discord says it's gone).
-    Marks the message SENT or FAILED and broadcasts it."""
+    Marks the message SENT or FAILED and broadcasts it. Never raises: any
+    error at all ends in FAILED, so the page shows "Not sent. Retry"."""
     room = message.puzzle.chat_room
     try:
         if room is None or not room.text_channel_id:
@@ -343,10 +392,12 @@ def deliver(message):
         result = _execute(room, message)
     except ChatServiceError as e:
         logger.warning("Chat message %s not sent: %s", message.id, e)
-        message.status = ChatMessage.Status.FAILED
-        message.save(update_fields=["status"])
-        broadcast(message)
-        return message
+        return mark_failed(message)
+    except Exception:
+        # Network errors outside the service's handling, an unreadable token,
+        # Celery's soft time limit, bugs: still fail visibly.
+        logger.exception("Chat message %s not sent: unexpected error", message.id)
+        return mark_failed(message)
 
     discord_id = str(result["id"])
     with transaction.atomic():

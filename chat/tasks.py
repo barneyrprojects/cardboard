@@ -344,20 +344,49 @@ def sync_roles(hunt_slug, service_name):
 # Not rate limited like the channel tasks above: people are waiting for these,
 # and Discord's webhook limit (about 5 per 2s per webhook) is handled in
 # chat.mirror.deliver.
-@shared_task(acks_late=True, priority=TaskPriority.HIGH.value)
+# The soft limit (under CELERY_TASK_TIME_LIMIT's hard kill) raises inside
+# deliver, which then marks the message FAILED instead of leaving it pending.
+@shared_task(acks_late=True, priority=TaskPriority.HIGH.value, soft_time_limit=45)
 def send_chat_message(message_id):
+    from django.core.cache import cache
+
     from chat import mirror
     from chat.models import ChatMessage
 
-    message = (
-        ChatMessage.objects.select_related("puzzle__chat_room")
-        .filter(
-            pk=message_id,
-            source=ChatMessage.Source.CARDBOARD,
-            status=ChatMessage.Status.PENDING,
-        )
-        .first()
-    )
-    if message is None:
+    # One line per pickup, so the worker's logs show whether it got the task.
+    logger.info("send_chat_message start id=%s", message_id)
+
+    # A retried message can have two tasks queued (the original, late, and
+    # the retry). Only one sends; the other sees it's no longer pending.
+    lock = f"chat-send:{message_id}"
+    try:
+        locked = cache.add(lock, 1, mirror.SEND_LOCK_SECONDS)
+    except Exception:
+        logger.exception("send_chat_message id=%s: cache unavailable", message_id)
+        locked = None  # Send anyway; a rare duplicate beats never sending.
+    if locked is False:
+        logger.info("send_chat_message id=%s: already being sent", message_id)
         return
-    mirror.deliver(message)
+    try:
+        message = (
+            ChatMessage.objects.select_related("puzzle__chat_room")
+            .filter(
+                pk=message_id,
+                source=ChatMessage.Source.CARDBOARD,
+                status=ChatMessage.Status.PENDING,
+            )
+            .first()
+        )
+        if message is None:
+            logger.info("send_chat_message id=%s: not pending, skipped", message_id)
+            return
+        mirror.deliver(message)
+        logger.info(
+            "send_chat_message done id=%s status=%s", message_id, message.status
+        )
+    finally:
+        if locked:
+            try:
+                cache.delete(lock)
+            except Exception:
+                pass  # Expires by itself.

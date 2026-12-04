@@ -82,6 +82,16 @@ urlpatterns = [
         views.PuzzleChatView.as_view(),
         name="puzzle_chat",
     ),
+    path(
+        "v1/puzzles/<int:puzzle_id>/chat/<int:message_id>",
+        views.PuzzleChatMessageView.as_view(http_method_names=["get"]),
+        name="puzzle_chat_message",
+    ),
+    path(
+        "v1/puzzles/<int:puzzle_id>/chat/<int:message_id>/retry",
+        views.PuzzleChatMessageView.as_view(http_method_names=["post"]),
+        name="puzzle_chat_message_retry",
+    ),
     path("v1/puzzles/<int:puzzle_id>/tags", tag_list, name="tag_list"),
     path(
         "v1/puzzles/<int:puzzle_id>/tags/<int:pk>",
