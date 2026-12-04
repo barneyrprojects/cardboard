@@ -318,13 +318,79 @@ class TaskPriority(Enum):
     LOW = 9
 
 
+# Redis connection budget
+# ------------------------
+# Heroku Redis's smallest plans allow about 20 clients in total, shared by
+# every dyno. Each client below is capped and named "cb:<process>:<part>",
+# so `python manage.py redis_connection_report` (CLIENT LIST, grouped) shows
+# who holds what. Pools keep a connection once opened, so a process settles
+# at its peak. Peak per process with the defaults:
+#   web dyno, per gunicorn worker (set WEB_CONCURRENCY=2):
+#     cache 1, channel layer 2 (publish + subscribe), presence 1,
+#     celery producer 1                                     -> 5, so 10
+#   worker dyno (CELERY_WORKER_CONCURRENCY=2, beat embedded):
+#     consumer 2, per child: cache 1 + producer 1 (+ a short-lived
+#     channel layer connection while broadcasting)          -> about 6
+#   bot dyno: cache 1, channel layer 1                      -> about 2
+# so about 18 at worst and usually fewer (measured locally: 14 with two
+# puzzle pages and the dashboard open and a chat message sent; the code
+# before this measured 20 under the same load). One-off dynos (heroku run,
+# the release phase) add a couple while they run.
+REDIS_URL = os.environ.get("REDIS_URL", "redis://")
+REDIS_SSL = REDIS_URL.startswith("rediss://")
+# Heroku sets DYNO ("web.1", "worker.1", "bot.1", "run.1234"); docker-compose
+# sets CARDBOARD_PROCESS.
+PROCESS_NAME = (
+    os.environ.get("DYNO") or os.environ.get("CARDBOARD_PROCESS") or "local"
+).replace(" ", "_")
+
+
+REDIS_CLIENT_NAME_PREFIX = f"cb:{PROCESS_NAME}"
+
+
+def redis_client_name(part):
+    return f"{REDIS_CLIENT_NAME_PREFIX}:{part}"
+
+
+def _env_int(name, default):
+    return int(os.environ.get(name, default))
+
+
+# Ping idle pooled connections before reuse, so ones Redis or the network
+# dropped are replaced instead of failing (or hanging) a request.
+REDIS_HEALTH_CHECK_INTERVAL = _env_int("REDIS_HEALTH_CHECK_INTERVAL", 30)
+REDIS_CONNECT_TIMEOUT = _env_int("REDIS_CONNECT_TIMEOUT", 5)
+# Cache commands take well under a millisecond, so one connection per
+# process (shared by its threads, waiting their turn) is plenty.
+REDIS_CACHE_MAX_CONNECTIONS = _env_int("REDIS_CACHE_MAX_CONNECTIONS", 1)
+
+
 CELERY_IGNORE_RESULT = True
 CELERY_TASK_TIME_LIMIT = 60
 CELERY_TASK_TRACK_STARTED = True
-CELERY_BROKER_URL = os.environ.get("REDIS_URL", "redis://")
-CELERY_BROKER_TRANSPORT_OPTIONS = {"max_retries": 5, "queue_order_strategy": "priority"}
-CELERY_BROKER_POOL_LIMIT = 1
+CELERY_BROKER_URL = REDIS_URL
+CELERY_BROKER_TRANSPORT_OPTIONS = {
+    "max_retries": 5,
+    "queue_order_strategy": "priority",
+    "client_name": redis_client_name("celery"),
+    "health_check_interval": REDIS_HEALTH_CHECK_INTERVAL,
+    "socket_connect_timeout": REDIS_CONNECT_TIMEOUT,
+}
+if REDIS_SSL:
+    import ssl
+
+    # Heroku Redis uses a self-signed certificate.
+    CELERY_BROKER_USE_SSL = {"ssl_cert_reqs": ssl.CERT_NONE}
+# Connections each process keeps for sending tasks (web, bot, worker children).
+CELERY_BROKER_POOL_LIMIT = _env_int("CELERY_BROKER_POOL_LIMIT", 1)
+CELERY_BROKER_CONNECTION_RETRY_ON_STARTUP = True
 CELERY_REDIS_MAX_CONNECTIONS = 1  # Only for sending results, not enqueueing tasks
+# Each worker child process holds its own connections, so fewer children
+# means fewer clients. 2 keeps up with a hunt's chat and channel work.
+CELERY_WORKER_CONCURRENCY = _env_int("CELERY_WORKER_CONCURRENCY", 2)
+# Remote control (celery inspect/control) keeps a pub/sub connection open
+# per worker; nothing here uses it.
+CELERY_WORKER_ENABLE_REMOTE_CONTROL = False
 CELERY_TASK_DEFAULT_PRIORITY = TaskPriority.MED.value
 CELERY_TASK_REJECT_ON_WORKER_LOST = True
 CELERY_BEAT_SCHEDULER = "django_celery_beat.schedulers.DatabaseScheduler"
@@ -350,28 +416,40 @@ LOGGING = {
     },
 }
 
-# Redis settings
-REDIS_URL = os.environ.get("REDIS_URL", "redis://")
+# Cache: a blocking pool, so a burst of requests waits briefly for one of
+# REDIS_CACHE_MAX_CONNECTIONS connections instead of opening more (or
+# failing with "Too many connections").
 CACHES = {
     "default": {
         "BACKEND": "django.core.cache.backends.redis.RedisCache",
         "LOCATION": REDIS_URL,
-        "OPTIONS": {},
+        "OPTIONS": {
+            # One pool per process; Django would otherwise make one per thread.
+            "pool_class": "cardboard.redis_pools.SharedBlockingConnectionPool",
+            "max_connections": REDIS_CACHE_MAX_CONNECTIONS,
+            "timeout": 10,  # seconds to wait for a free connection
+            "client_name": redis_client_name("cache"),
+            "health_check_interval": REDIS_HEALTH_CHECK_INTERVAL,
+            "socket_connect_timeout": REDIS_CONNECT_TIMEOUT,
+            "socket_timeout": 10,
+        },
     }
 }
 
-if "rediss" in REDIS_URL:
+if REDIS_SSL:
     CACHES["default"]["OPTIONS"]["ssl_cert_reqs"] = None
 
-# Websockets (realtime app). The pub/sub layer keeps Redis connections low:
-# per web process, about one subscriber connection plus one for publishing.
-# Presence (realtime/presence.py) adds its own pool of up to
-# PRESENCE_REDIS_MAX_CONNECTIONS per process. Celery uses 1-2 per process
-# (CELERY_BROKER_POOL_LIMIT) and the cache a few more, so a web dyno with
-# 2 uvicorn workers needs roughly 2 * (2 + 4) + cache ≈ 15 at worst; keep
-# that in mind against the Redis plan's connection limit.
-_channel_host = {"address": REDIS_URL}
-if "rediss" in REDIS_URL:
+# Websockets (realtime app). The pub/sub layer keeps one subscriber
+# connection and a publish connection per process (event loop).
+# No socket_timeout here: the subscriber connection waits on reads by design.
+_channel_host = {
+    "address": REDIS_URL,
+    "client_name": redis_client_name("channels"),
+    "health_check_interval": REDIS_HEALTH_CHECK_INTERVAL,
+    "socket_connect_timeout": REDIS_CONNECT_TIMEOUT,
+    "socket_keepalive": True,
+}
+if REDIS_SSL:
     _channel_host["ssl_cert_reqs"] = None
 CHANNEL_LAYERS = {
     "default": {
@@ -382,9 +460,9 @@ CHANNEL_LAYERS = {
 
 PRESENCE_TTL_SECONDS = 60  # drop a viewer not heard from in this long
 PRESENCE_BROADCAST_INTERVAL_MS = 1000  # at most one viewer update/s per hunt
-PRESENCE_REDIS_MAX_CONNECTIONS = int(
-    os.environ.get("PRESENCE_REDIS_MAX_CONNECTIONS", "4")
-)
+# Presence's own async pool per web process (blocking: waits rather than
+# opening more). Separate from the cache's because one is async, one sync.
+PRESENCE_REDIS_MAX_CONNECTIONS = _env_int("PRESENCE_REDIS_MAX_CONNECTIONS", 1)
 
 # Use 64 bit primary keys
 DEFAULT_AUTO_FIELD = "django.db.models.BigAutoField"
