@@ -208,39 +208,85 @@ def sync_voice_rooms(hunt_id, service_name):
     reorders existing ones, and removes rooms whose channel is gone."""
     from django.conf import settings
 
+    from chat import voice_sync_status
     from chat.models import VoiceRoom
 
     hunt = Hunt.objects.select_related("settings").get(pk=hunt_id)
     guild_id = hunt.settings.discord_guild_id
+    category = hunt.settings.discord_voice_rooms_category
     if not guild_id:
         logger.warning(f"Can't sync voice rooms for {hunt}: no Discord guild ID set")
+        voice_sync_status.set_status(
+            hunt_id, voice_sync_status.ERROR, "No Discord guild ID is set."
+        )
         return
 
     service = settings.CHAT_SERVICES[service_name].get_instance()
-    channels = service.list_voice_channels(
-        guild_id, hunt.settings.discord_voice_rooms_category
-    )
+    channels = service.list_voice_channels(guild_id, category)
     if channels is None:
         logger.warning(f"Couldn't list Discord voice channels for {hunt}")
+        voice_sync_status.set_status(
+            hunt_id,
+            voice_sync_status.ERROR,
+            "Discord didn't return this server's channels. Check the guild ID, "
+            "and that the bot has been added to that server.",
+        )
         return
 
-    existing = {r.channel_id: r for r in VoiceRoom.objects.filter(hunt=hunt)}
-    seen = set()
-    for channel in channels:
-        seen.add(channel["id"])
-        room = existing.get(channel["id"])
-        if room is None:
-            room = VoiceRoom(hunt=hunt, service=service_name, channel_id=channel["id"])
-        room.name = channel["name"]
-        room.position = channel.get("position", 0)
-        if not room.invite_url:
-            room.invite_url = (
-                service.create_channel_url(guild_id, channel["id"], is_audio=True) or ""
-            )
-        room.save()
+    if not channels:
+        # Most likely the category name doesn't match. Keep the rooms we have
+        # rather than wiping them, and say which categories do exist.
+        try:
+            categories = service.list_category_names(guild_id)
+        except NotImplementedError:
+            categories = None
+        hint = (
+            " Categories in that server: "
+            + ", ".join(f'"{name}"' for name in categories)
+            + "."
+            if categories
+            else ""
+        )
+        voice_sync_status.set_status(
+            hunt_id,
+            voice_sync_status.ERROR,
+            f'No voice channels found in a category named "{category}" '
+            f"(case doesn't matter), so nothing was changed.{hint}",
+        )
+        return
 
-    # Puzzles in a deleted room fall back to no room (on_delete=SET_NULL).
-    VoiceRoom.objects.filter(hunt=hunt).exclude(channel_id__in=seen).delete()
+    with transaction.atomic():
+        # One sync per hunt at a time. Several queued clicks used to run in
+        # parallel, each try to create the same rooms, and all but one fail
+        # on the unique (hunt, channel_id) constraint.
+        Hunt.objects.select_for_update().filter(pk=hunt_id).first()
+        existing = {r.channel_id: r for r in VoiceRoom.objects.filter(hunt=hunt)}
+        seen = set()
+        for channel in channels:
+            seen.add(channel["id"])
+            room = existing.get(channel["id"])
+            if room is None:
+                room = VoiceRoom(
+                    hunt=hunt, service=service_name, channel_id=channel["id"]
+                )
+            room.name = channel["name"]
+            room.position = channel.get("position", 0)
+            if not room.invite_url:
+                room.invite_url = (
+                    service.create_channel_url(guild_id, channel["id"], is_audio=True)
+                    or ""
+                )
+            room.save()
+
+        # Puzzles in a deleted room fall back to no room (on_delete=SET_NULL).
+        VoiceRoom.objects.filter(hunt=hunt).exclude(channel_id__in=seen).delete()
+
+    voice_sync_status.set_status(
+        hunt_id,
+        voice_sync_status.OK,
+        f'Found {len(seen)} voice channel{"" if len(seen) == 1 else "s"} '
+        f'in the "{category}" category.',
+    )
     logger.info(f"Synced {len(seen)} voice rooms for {hunt}")
 
 
