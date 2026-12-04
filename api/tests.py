@@ -8,8 +8,9 @@ from rest_framework.test import APITestCase
 
 import google_api_lib
 import google_api_lib.tests
-from puzzles.models import Puzzle, PuzzleTag, PuzzleTagColor
-from puzzles.puzzle_tag import LOCATION_COLOR, META_COLOR
+from accounts.models import Puzzler
+from puzzles.models import Puzzle, PuzzleActivity
+from puzzles.puzzle_tag import META_COLOR, PuzzleTag, PuzzleTagColor
 
 from .test_helpers import CardboardTestCase
 
@@ -33,9 +34,11 @@ class ApiTests(CardboardTestCase, APITestCase):
             {
                 "id": self._hunt.pk,
                 "name": self._hunt.name,
+                "slug": self._hunt.slug,
                 "url": self._hunt.url,
                 "active": self._hunt.active,
                 "has_drive": bool(self._hunt.settings.google_drive_human_url),
+                "is_admin": True,
                 "puzzle_tags": [],
                 "create_channel_by_default": self._hunt.settings.create_channel_by_default,
             },
@@ -281,6 +284,9 @@ class ApiTests(CardboardTestCase, APITestCase):
         self.assertEqual(puzzle.status, Puzzle.SOLVING)
         self.assertEqual(len(puzzle.correct_answers()), 0)
 
+        # check that you can still resubmit deleted answers
+        self.check_response_status(self.create_answer(puzzle.pk, {"text": "ANSWER"}))
+
     def test_delete_answer_permissions(self):
         self.check_response_status(
             self.create_puzzle({"name": TEST_NAME, "url": TEST_URL})
@@ -334,6 +340,14 @@ class ApiTests(CardboardTestCase, APITestCase):
         answer.refresh_from_db()
         self.assertEqual(answer.text, "ANSWER")
 
+    def test_update_notes(self):
+        puzzle_id = self.create_puzzle(
+            {"name": TEST_NAME, "url": TEST_URL, "is_meta": False}
+        ).data["id"]
+        response = self.update_notes(puzzle_id, {"text": "some notes"})
+        self.check_response_status(response)
+        self.assertEqual(Puzzle.objects.get(pk=puzzle_id).notes, "some notes")
+
     def test_create_tag(self):
         self.check_response_status(
             self.create_puzzle({"name": TEST_NAME, "url": TEST_URL})
@@ -360,18 +374,6 @@ class ApiTests(CardboardTestCase, APITestCase):
             status.HTTP_403_FORBIDDEN,
         )
         self.assertEqual(puzzle.tags.count(), 0)
-
-    def test_create_location_tag(self):
-        self.check_response_status(
-            self.create_puzzle({"name": TEST_NAME, "url": TEST_URL})
-        )
-        puzzle = Puzzle.objects.get()
-        response = self.create_tag(
-            puzzle.pk, {"name": "location", "color": LOCATION_COLOR}
-        )
-        self.assertEqual(response.status_code, status.HTTP_200_OK)
-        self.assertEqual(puzzle.tags.count(), 1)
-        self.assertTrue(puzzle.tags.first().is_location)
 
     def test_delete_tag(self):
         self.check_response_status(
@@ -525,6 +527,123 @@ class ApiTests(CardboardTestCase, APITestCase):
                     hunt=self._hunt, name=name, color=color
                 ).exists()
             )
+
+    def test_adding_existing_tag_does_not_overwrite_color(self):
+        self.check_response_status(
+            self.create_puzzle({"name": TEST_NAME, "url": TEST_URL})
+        )
+        puzzle = Puzzle.objects.get()
+        PuzzleTag.create_default_tags(self._hunt)
+
+        self.check_response_status(
+            self.create_tag(
+                puzzle.pk, {"name": "crossword", "color": PuzzleTagColor.WHITE}
+            )
+        )
+        tag = PuzzleTag.objects.get(hunt=self._hunt, name="Crossword")
+        self.assertEqual(tag.color, PuzzleTagColor.INDIGO)
+        self.assertTrue(puzzle.tags.filter(pk=tag.pk).exists())
+
+    def test_recent_editors(self):
+        puzzle_a = Puzzle.objects.create(
+            name="Puzzle A",
+            hunt=self._hunt,
+            url="https://puzzle-a.test/",
+        )
+        puzzle_b = Puzzle.objects.create(
+            name="Puzzle B",
+            hunt=self._hunt,
+            url="https://puzzle-b.test/",
+        )
+
+        now = timezone.now()
+        lookback = self._hunt.settings.active_user_lookback
+
+        PuzzleActivity.objects.create(
+            user=self._user,
+            puzzle=puzzle_a,
+            last_edit_time=now - (lookback / 2),
+            num_edits=1,
+        )
+        PuzzleActivity.objects.create(
+            user=self._user,
+            puzzle=puzzle_b,
+            last_edit_time=now - lookback * 2,
+            num_edits=1,
+        )
+
+        response = self.list_puzzles()
+
+        self.assertEqual(response.status_code, status.HTTP_200_OK)
+        puzzles_by_name = {puzzle["name"]: puzzle for puzzle in response.data}
+
+        self.assertEqual(
+            puzzles_by_name["Puzzle A"]["recent_editors"],
+            [str(self._user)],
+        )
+        self.assertEqual(
+            puzzles_by_name["Puzzle B"]["recent_editors"],
+            [],
+        )
+
+    def test_top_editors(self):
+        other_user = Puzzler.objects.create_user(
+            username="other",
+            email="other@example.com",
+            password="testingpwd",
+            first_name="Other",
+            last_name="User",
+        )
+
+        puzzle_a = Puzzle.objects.create(
+            name="Puzzle A",
+            hunt=self._hunt,
+            url="https://puzzle-a.test/",
+        )
+        puzzle_b = Puzzle.objects.create(
+            name="Puzzle B",
+            hunt=self._hunt,
+            url="https://puzzle-b.test/",
+        )
+
+        PuzzleActivity.objects.create(
+            user=self._user,
+            puzzle=puzzle_a,
+            last_edit_time=timezone.now(),
+            num_edits=10,
+        )
+        PuzzleActivity.objects.create(
+            user=other_user,
+            puzzle=puzzle_a,
+            last_edit_time=timezone.now(),
+            num_edits=6,
+        )
+        PuzzleActivity.objects.create(
+            user=self._user,
+            puzzle=puzzle_b,
+            last_edit_time=timezone.now(),
+            num_edits=10,
+        )
+        PuzzleActivity.objects.create(
+            user=other_user,
+            puzzle=puzzle_b,
+            last_edit_time=timezone.now(),
+            num_edits=1,
+        )
+
+        response = self.list_puzzles()
+
+        self.assertEqual(response.status_code, status.HTTP_200_OK)
+        puzzles_by_name = {puzzle["name"]: puzzle for puzzle in response.data}
+
+        self.assertEqual(
+            puzzles_by_name["Puzzle A"]["top_editors"],
+            [str(self._user), str(other_user)],
+        )
+        self.assertEqual(
+            puzzles_by_name["Puzzle B"]["top_editors"],
+            [str(self._user)],
+        )
 
 
 @override_settings(

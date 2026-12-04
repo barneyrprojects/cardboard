@@ -1,10 +1,9 @@
 #!/bin/sh
 
 yarn install
-# Compiles the js bundle(s) and runs in background to hot reload
-yarn run dev &
+yarn run dev
 
-python manage.py migrate
+# Migrations run in their own compose service, before this container starts.
 python manage.py collectstatic --no-input
 
 # Password is burrito (in docker-compose.yaml)

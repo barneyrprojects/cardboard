@@ -1,4 +1,4 @@
-FROM python:3.10.9-alpine
+FROM python:3.15.2-alpine
 
 WORKDIR /usr/src/cardboard
 
@@ -24,7 +24,4 @@ RUN poetry install
 
 # Install npm dependencies
 COPY ./package.json ./yarn.lock ./
-RUN yarn install
-# Install patches
-COPY ./patches ./patches
 RUN yarn install

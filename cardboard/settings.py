@@ -12,7 +12,6 @@ https://docs.djangoproject.com/en/2.2/ref/settings/
 
 import logging
 import os
-from distutils.util import strtobool
 
 from django.core.management.utils import get_random_secret_key
 
@@ -27,33 +26,30 @@ BASE_DIR = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 # SECURITY WARNING: keep the secret key used in production secret!
 SECRET_KEY = os.environ.get("DJANGO_SECRET_KEY")
 if not SECRET_KEY:
-    logger.warn("No DJANGO_SECRET_KEY set. Generating random secret key")
+    logger.warning("No DJANGO_SECRET_KEY set. Generating random secret key")
     SECRET_KEY = get_random_secret_key()
 
+
+def strtobool(val):
+    return str(val).lower() in ("y", "yes", "t", "true", "on", "1")
+
+
 # SECURITY WARNING: don't run with debug turned on in production!
-DEBUG = bool(strtobool(os.environ.get("DEBUG", "false")))
+DEBUG = strtobool(os.environ.get("DEBUG", "false"))
 
 # Hosts/domain names that are valid for this site.
 # "*" matches anything, ".example.com" matches example.com and all subdomains
-ALLOWED_HOSTS = [
-    "127.0.0.1",
-    "localhost",
-    "smallboard.herokuapp.com",
-    ".smallboard.app",
-    "cardinality-cardboard.herokuapp.com",
-]
+# Heroku does their own Hosts validation
+ALLOWED_HOSTS = ["*"]
 
-# The first is the published Cardboard Chrome Extension.
-# The second is a local version being used for development.
 CSRF_TRUSTED_ORIGINS = [
     "chrome-extension://fhldkjfidcbfienegpehemncionolmfa",
-    "chrome-extension://cahmppnjflkbimomgndbcmbdoafdegbi",
 ]
 
 # This should be turned on in production to redirect HTTP to HTTPS
 # The development web server doesn't support HTTPS, however, so do not
 # turn this on in dev.
-SECURE_SSL_REDIRECT = bool(strtobool(os.environ.get("SECURE_SSL_REDIRECT", "False")))
+SECURE_SSL_REDIRECT = strtobool(os.environ.get("SECURE_SSL_REDIRECT", "False"))
 
 # Pass along the original protocol (Heroku does SSL termination)
 SECURE_PROXY_SSL_HEADER = ("HTTP_X_FORWARDED_PROTO", "https")
@@ -149,20 +145,27 @@ TIME_ZONE = "America/New_York"
 
 USE_I18N = True
 
-USE_L10N = True
-
 USE_TZ = True
 
 
 # Static files (CSS, JavaScript, Images)
 # https://docs.djangoproject.com/en/2.2/howto/static-files/
 
+STATIC_ROOT = os.path.join(BASE_DIR, "staticfiles")
 STATIC_URL = "/static/"
+os.makedirs(STATIC_ROOT, exist_ok=True)
 STATICFILES_DIRS = [
     os.path.join(BASE_DIR, "cardboard/static"),
     os.path.join(BASE_DIR, "hunts/static"),
 ]
-STATICFILES_STORAGE = "whitenoise.django.CompressedManifestStaticFilesStorage"
+STORAGES = {
+    "default": {
+        "BACKEND": "django.core.files.storage.FileSystemStorage",
+    },
+    "staticfiles": {
+        "BACKEND": "whitenoise.storage.CompressedManifestStaticFilesStorage",
+    },
+}
 
 # User login
 AUTH_USER_MODEL = "accounts.Puzzler"
@@ -175,19 +178,20 @@ REST_FRAMEWORK = {
     "DEFAULT_AUTHENTICATION_CLASSES": [
         "rest_framework.authentication.SessionAuthentication",
     ],
+    "DEFAULT_PERMISSION_CLASSES": [
+        "rest_framework.permissions.IsAuthenticated",
+    ],
     "TEST_REQUEST_DEFAULT_FORMAT": "json",
 }
-
-# Configure Django App for Heroku.
-import django_heroku
-
-django_heroku.settings(locals(), test_runner=False)
 
 import dj_database_url
 
 DATABASES = {}
 DATABASES["default"] = dj_database_url.config(conn_max_age=600, ssl_require=False)
 DATABASES["default"]["TEST"] = {"NAME": "test_cardboard"}
+
+# Keeps tests from reaching Google, Discord, or the real Celery queue.
+TEST_RUNNER = "cardboard.test_runner.IsolatedTestRunner"
 
 # App title
 APP_TITLE = os.environ.get("APP_TITLE", "Cardinality Cardboard")
@@ -235,7 +239,7 @@ try:
     ]
 except KeyError as e:
     GOOGLE_API_AUTHN_INFO = None
-    logger.warn(
+    logger.warning(
         f"No {e.args[0]} found in environment. Automatic sheets creation disabled."
     )
 
@@ -257,7 +261,7 @@ try:
 except KeyError as e:
     SOCIAL_AUTH_GOOGLE_OAUTH2_KEY = None
     SOCIAL_AUTH_GOOGLE_OAUTH2_SECRET = None
-    logger.warn(
+    logger.warning(
         f"No {e.args[0]} environment variable set. Google login will be disabled."
     )
 
@@ -282,7 +286,7 @@ TAGGIT_TAGS_FROM_STRING = "puzzles.tag_utils.to_tag"
 import discord_lib
 
 if not "DISCORD_API_TOKEN" in os.environ:
-    logger.warn(
+    logger.warning(
         "No Discord API token found in environment. Automatic Discord channel creation disabled."
     )
     CHAT_DEFAULT_SERVICE = None
@@ -299,9 +303,9 @@ from enum import Enum
 
 
 class TaskPriority(Enum):
-    HIGH = 9
+    HIGH = 0
     MED = 5
-    LOW = 0
+    LOW = 9
 
 
 CELERY_IGNORE_RESULT = True
@@ -337,14 +341,17 @@ LOGGING = {
 }
 
 # Redis settings
-
+REDIS_URL = os.environ.get("REDIS_URL", "redis://")
 CACHES = {
     "default": {
         "BACKEND": "django.core.cache.backends.redis.RedisCache",
-        "LOCATION": os.environ.get("REDIS_URL", "redis://"),
-        "OPTIONS": {"ssl_cert_reqs": None},
+        "LOCATION": REDIS_URL,
+        "OPTIONS": {},
     }
 }
+
+if "rediss" in REDIS_URL:
+    CACHES["default"]["OPTIONS"]["ssl_cert_reqs"] = None
 
 # Use 64 bit primary keys
 DEFAULT_AUTO_FIELD = "django.db.models.BigAutoField"

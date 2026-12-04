@@ -24,10 +24,6 @@ body {
   background-color: #f5f5f5;
 }
 
-.table td {
-  vertical-align: middle;
-}
-
 /* Dark/Light Mode Toggle Overrides */
 .btn label.switch-on,
 .btn label.switch-off {
@@ -38,6 +34,7 @@ body {
 
 /* Dark Mode Overrides */
 .bootstrap {
+  --cb-unassigned-rail: #dee2e6;
   --table-row-success: #c3e6cb;
   --table-row-danger: #f5c6cb;
   --table-row-success-border: #8fd19e;
@@ -46,7 +43,8 @@ body {
   --table-row-danger-text: #212529;
 }
 
-.bootstrap-dark {
+.bootstrap[data-bs-theme="dark"] {
+  --cb-unassigned-rail: #495057;
   --table-row-success: #142c15;
   --table-row-danger: #492121;
   --table-row-success-border: #244f2d;
@@ -79,6 +77,12 @@ body {
   border-bottom: none;
 }
 
+#app .table-group-spacer {
+  height: 20px;
+  padding: 0rem;
+  border: none;
+}
+
 #app .table-top-colorbar {
   height: 4px;
   padding: 0rem;
@@ -91,12 +95,17 @@ body {
   border: none;
 }
 
-.bootstrap-dark a {
+.bootstrap[data-bs-theme="dark"] a:not(.dropdown-item) {
   color: #007bff;
 }
 
-.bootstrap-dark .popover-header {
+.bootstrap[data-bs-theme="dark"] .popover-header {
   color: #212529;
+}
+
+.bootstrap .badge {
+  --bs-badge-padding-x: 0.4em;
+  --bs-badge-padding-y: 0.25em;
 }
 
 .puzzle-answer {
@@ -104,10 +113,89 @@ body {
   overflow-wrap: anywhere;
 }
 
+.bootstrap .navbar-themed {
+  --bs-navbar-padding-x: 1rem !important;
+  background-color: #f8f9fa !important;
+}
+
+.bootstrap[data-bs-theme="dark"] .navbar-themed {
+  background-color: #343a40 !important;
+}
+
+/* cb-shell — the shared centered content column used by the masthead,
+   board body, and footer so their edges line up. Keep width: 100%:
+   inside the flex navbar a max-width-only child collapses to content size. */
+.cb-shell {
+  width: 100%;
+  max-width: 1600px;
+  margin-inline: auto;
+  padding-inline: 40px;
+}
+
+.bootstrap .navbar-themed.cb-masthead,
+.bootstrap .navbar-themed.cb-footer {
+  --bs-navbar-padding-x: 0 !important;
+}
+
+.cb-filter-dd-toggle {
+  border: none;
+  background-color: transparent;
+  color: inherit;
+  padding: 0.25rem 0.5rem;
+  cursor: pointer;
+}
+
+.bootstrap .btn-add-puzzle {
+  background-image: linear-gradient(135deg, #7f1d3a 0%, #b81d38 55%, #cf4a5f 100%);
+  border-color: transparent;
+  color: #fff;
+  font-weight: 600;
+}
+
+.bootstrap .btn-add-puzzle:hover,
+.bootstrap .btn-add-puzzle:focus-visible,
+.bootstrap .btn-add-puzzle:active {
+  background-image: linear-gradient(135deg, #6b1630 0%, #9e172f 55%, #b83c50 100%);
+  border-color: transparent;
+  color: #fff;
+}
+
 .bootstrap button.cb-btn-compact,
 .bootstrap div.cb-btn-compact button,
-.bootstrap-dark button.cb-btn-compact,
-.bootstrap-dark div.cb-btn-compact button {
+.bootstrap[data-bs-theme="dark"] button.cb-btn-compact,
+.bootstrap[data-bs-theme="dark"] div.cb-btn-compact button {
   padding: .15rem .7rem;
   line-height: normal;
+}
+
+.clickable-puzzle-cell {
+  cursor: pointer;
+  min-height: 1.4rem;
+  width: 100%;
+}
+
+.clickable-puzzle-cell:hover {
+  background-color: #ffe579;
+}
+
+.tag-name-input::placeholder {
+  opacity: 0.45;
+}
+
+:root {
+  --bs-navbar-padding-y: .5rem;
+  --bs-nav-link-padding-x: 1rem;
+  --bs-nav-link-padding-y: .5rem;
+  --bs-nav-link-color: var(--bs-link-color);
+}
+
+/* Logout has to be a POST, so it renders as a
+   button that has to pass for a nav link. */
+.nav-link-button {
+  background: none;
+  border: 0;
+  font: inherit;
+  text-align: left;
+  width: 100%;
+  cursor: pointer;
 }

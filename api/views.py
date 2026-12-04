@@ -16,21 +16,10 @@ import google_api_lib.tasks
 from answers.models import Answer
 from chat.models import ChatRoom
 from hunts.models import Hunt
-from puzzles.models import (
-    Puzzle,
-    PuzzleModelError,
-    PuzzleTag,
-    PuzzleTagColor,
-    is_ancestor,
-)
-from puzzles.puzzle_tag import LOCATION_COLOR
+from puzzles.models import Puzzle, PuzzleModelError, is_ancestor
+from puzzles.puzzle_tag import META_COLOR, PuzzleTag, PuzzleTagColor
 
-from .permissions import (
-    AnswerAccessPermission,
-    HuntAccessPermission,
-    PuzzleAccessPermission,
-    PuzzleTagAccessPermission,
-)
+from .permissions import HuntAccessPermission, HuntAdminPermission
 from .serializers import (
     AnswerSerializer,
     HuntSerializer,
@@ -47,13 +36,15 @@ logger = logging.getLogger(__name__)
 
 
 class HuntViewSet(viewsets.ModelViewSet):
-    permission_classes = [IsAuthenticated, HuntAccessPermission]
+    permission_classes = [IsAuthenticated, HuntAdminPermission]
     serializer_class = HuntSerializer
     queryset = Hunt.objects.all()
+    # Keeps every route's hunt reachable the same way, rather than using pk
+    lookup_url_kwarg = "hunt_id"
 
 
 class AnswerViewSet(viewsets.ModelViewSet):
-    permission_classes = [IsAuthenticated, AnswerAccessPermission]
+    permission_classes = [IsAuthenticated, HuntAccessPermission]
     serializer_class = AnswerSerializer
 
     @staticmethod
@@ -69,18 +60,9 @@ class AnswerViewSet(viewsets.ModelViewSet):
     @staticmethod
     def _maybe_update_sheets_title(puzzle):
         if google_api_lib.enabled() and puzzle.sheet:
-            if puzzle.is_solved():
-                solve_label = "BACKSOLVED" if puzzle.is_backsolved() else "SOLVED"
-                answers = ", ".join(puzzle.correct_answers())
-
-                google_api_lib.tasks.rename_sheet.delay(
-                    sheet_url=puzzle.sheet,
-                    name=f"[{solve_label}: {answers}] {puzzle.name}",
-                )
-            else:
-                google_api_lib.tasks.rename_sheet.delay(
-                    sheet_url=puzzle.sheet, name=puzzle.name
-                )
+            google_api_lib.tasks.rename_sheet.delay(
+                sheet_url=puzzle.sheet, name=puzzle.sheet_title()
+            )
 
     def create(self, request, **kwargs):
         puzzle = None
@@ -129,7 +111,7 @@ class AnswerViewSet(viewsets.ModelViewSet):
             answer = self.get_object()
             puzzle = get_object_or_404(Puzzle, pk=self.kwargs["puzzle_id"])
             was_backsolved = puzzle.is_backsolved()
-            answer.delete()
+            answer.hard_delete()
             # If a SOLVED puzzle has no more correct answers, revert status to SOLVING.
             if (
                 not puzzle.guesses.filter(status=Answer.CORRECT)
@@ -148,7 +130,7 @@ class AnswerViewSet(viewsets.ModelViewSet):
                 # remove backsolve tag if puzzle is no longer solved
                 if was_backsolved:
                     backsolve_tag = PuzzleTag.objects.filter(
-                        name=PuzzleTag.BACKSOLVED, hunt=puzzle.hunt
+                        name__iexact=PuzzleTag.BACKSOLVED, hunt=puzzle.hunt
                     )
 
                     puzzle.tags.remove(backsolve_tag[0])
@@ -200,7 +182,7 @@ class AnswerViewSet(viewsets.ModelViewSet):
 
 
 class PuzzleViewSet(viewsets.ModelViewSet):
-    permission_classes = [IsAuthenticated, PuzzleAccessPermission]
+    permission_classes = [IsAuthenticated, HuntAccessPermission]
     serializer_class = PuzzleSerializer
 
     def get_queryset(self):
@@ -386,7 +368,7 @@ class PuzzleViewSet(viewsets.ModelViewSet):
                         lambda: chat.tasks.create_channels_for_puzzle.delay(puzzle.id)
                     )
             else:
-                logger.warn("Chat room not created for puzzle %s" % name)
+                logger.warning("Chat room not created for puzzle %s" % name)
                 chat_room = None
 
             puzzle = serializer.save(hunt=hunt, chat_room=chat_room)
@@ -402,13 +384,13 @@ class PuzzleViewSet(viewsets.ModelViewSet):
                     lambda: google_api_lib.tasks.create_google_sheets.delay(puzzle.id)
                 )
             else:
-                logger.warn("Sheet not created for puzzle %s" % name)
+                logger.warning("Sheet not created for puzzle %s" % name)
 
         return Response(PuzzleSerializer(puzzle).data)
 
 
 class PuzzleTagViewSet(viewsets.ModelViewSet):
-    permission_classes = [IsAuthenticated, PuzzleTagAccessPermission]
+    permission_classes = [IsAuthenticated, HuntAccessPermission]
     serializer_class = PuzzleTagSerializer
 
     def get_queryset(self):
@@ -461,18 +443,46 @@ class PuzzleTagViewSet(viewsets.ModelViewSet):
         meta = None
         with transaction.atomic():
             puzzle = get_object_or_404(Puzzle, pk=self.kwargs["puzzle_id"])
-            serializer = self.get_serializer(
-                data=request.data, context={"hunt": puzzle.hunt}
+            data = request.data.copy()
+            raw_name = data.get("name", "")
+            trimmed_name = raw_name.strip() if isinstance(raw_name, str) else ""
+            existing_tag = (
+                PuzzleTag.objects.filter(
+                    name__iexact=trimmed_name, hunt=puzzle.hunt
+                ).first()
+                if trimmed_name
+                else None
             )
+            if trimmed_name:
+                reserved_color = PuzzleTag.RESERVED_TAG_COLORS.get(trimmed_name.lower())
+                if existing_tag and existing_tag.is_meta:
+                    data["color"] = META_COLOR
+                elif reserved_color is not None:
+                    data["color"] = reserved_color
+
+            serializer = self.get_serializer(data=data, context={"hunt": puzzle.hunt})
             serializer.is_valid(raise_exception=True)
             tag_name, tag_color = (
                 serializer.validated_data["name"],
                 PuzzleTagColor(serializer.validated_data["color"]),
             )
-            tag, _ = PuzzleTag.objects.get_or_create(name=tag_name, hunt=puzzle.hunt)
+            is_existing_meta = existing_tag is not None and existing_tag.is_meta
+            if not is_existing_meta and tag_color == META_COLOR:
+                return Response(
+                    {"detail": "Cannot assign meta color to a non-meta tag."},
+                    status=400,
+                )
+
+            tag, _ = PuzzleTag.objects.get_or_create(
+                name__iexact=tag_name,
+                hunt=puzzle.hunt,
+                defaults={"name": tag_name, "color": tag_color},
+            )
             if tag.is_meta:
                 # Look up the meta and then add it to puzzle.metas
-                meta = get_object_or_404(Puzzle, name=tag.name, hunt=puzzle.hunt)
+                meta = get_object_or_404(
+                    Puzzle, name__iexact=tag.name, hunt=puzzle.hunt
+                )
                 if is_ancestor(puzzle, meta):
                     return Response(
                         {
@@ -484,10 +494,6 @@ class PuzzleTagViewSet(viewsets.ModelViewSet):
                     # the post m2m hook will add tag
                     puzzle.metas.add(meta)
             else:
-                is_location = tag_color == LOCATION_COLOR
-                PuzzleTag.objects.filter(name=tag_name, hunt=puzzle.hunt).update(
-                    color=tag_color, is_location=is_location
-                )
                 puzzle.tags.add(tag)
                 if (
                     tag.name == PuzzleTag.HIGH_PRIORITY
@@ -524,6 +530,8 @@ class PuzzleTagViewSet(viewsets.ModelViewSet):
 
 
 class PuzzleNotesView(viewsets.ViewSet):
+    permission_classes = [IsAuthenticated, HuntAccessPermission]
+
     def update(self, request, puzzle_id=None):
         puzzle = get_object_or_404(Puzzle, pk=puzzle_id)
         serializer = PuzzleNotesSerializer(
