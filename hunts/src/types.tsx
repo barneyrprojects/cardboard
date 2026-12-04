@@ -39,6 +39,14 @@ export type Hunt = {
   create_channel_by_default: boolean;
 };
 
+// Someone with the puzzle page open (realtime presence). `active` is false
+// when all their tabs on it are hidden.
+export interface Viewer {
+  user_id: number;
+  name: string;
+  active: boolean;
+}
+
 // A shared Discord voice channel that puzzles can be assigned to.
 export interface VoiceRoom {
   id: VoiceRoomId;

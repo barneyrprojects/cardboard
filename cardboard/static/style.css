@@ -349,6 +349,46 @@ body:has(.cb-puzzle-page-root) .cb-footer {
   margin-bottom: 0.5rem;
 }
 
+.cb-viewer-list {
+  list-style: none;
+  margin: 0;
+  padding: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 0.3rem;
+  max-height: 9.5rem;
+  overflow-y: auto;
+  font-size: 0.875rem;
+}
+
+.cb-viewer-list li {
+  display: flex;
+  align-items: center;
+  gap: 0.5rem;
+}
+
+.cb-avatar {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  flex: none;
+  border-radius: 50%;
+  color: #fff;
+  font-weight: 600;
+  line-height: 1;
+  user-select: none;
+}
+
+.cb-avatar-idle {
+  opacity: 0.4;
+  filter: grayscale(0.6);
+}
+
+.cb-viewers-count {
+  cursor: default;
+  font-size: 0.875rem;
+}
+
 .cb-puzzle-link {
   color: inherit;
   text-decoration: none;

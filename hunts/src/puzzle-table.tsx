@@ -16,6 +16,7 @@ import StatusCell from "./StatusCell";
 import TagCell from "./TagCell";
 import UsersCell from "./UsersCell";
 import VoiceRoomCell from "./VoiceRoomCell";
+import ViewersCell from "./ViewersCell";
 import PriorityCell, { priorityInfo } from "./PriorityCell";
 import { DEFAULT_PRIORITY } from "./constants";
 import { LinkCell } from "./LinkCell";
@@ -209,6 +210,9 @@ const PuzzleTableRowCells = React.memo(
       <td>
         <UsersCell row={row} />
       </td>
+      <td className="text-nowrap">
+        <ViewersCell row={row} />
+      </td>
       <td>
         <VoiceRoomCell row={row} />
       </td>
@@ -291,6 +295,10 @@ export const PuzzleTable = React.memo(
     const togglePrioritySort = useStore(
       (state) => state.filterSlice.togglePrioritySort
     );
+    const sortBy = useStore((state) => state.filterSlice.sortBy);
+    const toggleViewersSort = useStore(
+      (state) => state.filterSlice.toggleViewersSort
+    );
     const collapsedPuzzles = useStore((state) =>
       state.collapsedPuzzlesSlice.getCollapsedPuzzles(
         CURRENT_HUNT_ID.toString()
@@ -333,7 +341,7 @@ export const PuzzleTable = React.memo(
     };
     const visibleGroupIds = new Set(visibleRows.map(groupOf));
 
-    const headerColSpan = 11;
+    const headerColSpan = 12;
     const language = i18n.resolvedLanguage || "en";
     const rowsList: React.ReactNode[] = [];
     let seenVisibleGroup = false;
@@ -389,15 +397,31 @@ export const PuzzleTable = React.memo(
               className="cb-sortable-header text-nowrap"
               role="button"
               title={t("priority-sort-toggle")}
-              aria-sort={priorityDescending ? "descending" : "ascending"}
+              aria-sort={
+                sortBy !== "priority"
+                  ? "none"
+                  : priorityDescending
+                  ? "descending"
+                  : "ascending"
+              }
               onClick={togglePrioritySort}
             >
-              {t("table-puzzle-priority")} {priorityDescending ? "▼" : "▲"}
+              {t("table-puzzle-priority")}{" "}
+              {sortBy === "priority" ? (priorityDescending ? "▼" : "▲") : ""}
             </th>
             <th className="col-1">{t("table-puzzle-links")}</th>
             <th className="col-2">{t("table-puzzle-tags")}</th>
             <th className="col-2">{t("table-puzzle-notes")}</th>
             <th></th>
+            <th
+              className="cb-sortable-header text-nowrap"
+              role="button"
+              title={t("viewers-sort-toggle")}
+              aria-sort={sortBy === "viewers" ? "descending" : "none"}
+              onClick={toggleViewersSort}
+            >
+              👁 {sortBy === "viewers" ? "▼" : ""}
+            </th>
             <th>{hasVoiceRooms ? t("table-puzzle-voice") : ""}</th>
             <th className="col-2">{t("table-puzzle-answer")}</th>
             <th className="col-1">{t("table-puzzle-status")}</th>

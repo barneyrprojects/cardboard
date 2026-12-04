@@ -14,7 +14,10 @@ import VoiceRoomCell from "../VoiceRoomCell";
 import { useStore } from "../store";
 import type { Puzzle, PuzzleRow } from "../types";
 import type { PuzzlePageConfig } from "./config";
+import { ViewerAvatar } from "../ViewersCell";
+import { viewersOf } from "../viewersSlice";
 import { SheetPane } from "./SheetPane";
+import { usePuzzleSocket } from "./usePuzzleSocket";
 import { useSplitter } from "./useSplitter";
 
 // The dashboard cells take a table row; give them a one-puzzle row.
@@ -39,6 +42,40 @@ function PaneSection({
       <h2 className="cb-pane-section-title">{title}</h2>
       {children}
     </section>
+  );
+}
+
+function ViewerList({ puzzle }: { puzzle: Puzzle }) {
+  const { t } = useTranslation();
+  const viewers = useStore((store) =>
+    viewersOf(store.viewersSlice.byPuzzle, puzzle.id)
+  );
+  const connected = useStore((store) => store.viewersSlice.connected);
+
+  if (!connected) {
+    return (
+      <span className="text-body-secondary small">
+        {t("viewers-connecting")}
+      </span>
+    );
+  }
+  if (viewers.length === 0) {
+    return (
+      <span className="text-body-secondary small">{t("viewers-none")}</span>
+    );
+  }
+  return (
+    <ul className="cb-viewer-list">
+      {viewers.map((viewer) => (
+        <li key={viewer.user_id}>
+          <ViewerAvatar viewer={viewer} />
+          <span className={viewer.active ? "" : "text-body-secondary"}>
+            {viewer.name}
+            {viewer.active ? "" : ` · ${t("viewer-idle")}`}
+          </span>
+        </li>
+      ))}
+    </ul>
   );
 }
 
@@ -115,9 +152,7 @@ function LeftPane({ puzzle }: { puzzle: Puzzle }) {
       </PaneSection>
 
       <PaneSection title={t("puzzle-viewers")}>
-        <span className="text-body-secondary small">
-          {t("puzzle-viewers-placeholder")}
-        </span>
+        <ViewerList puzzle={puzzle} />
       </PaneSection>
 
       <ChatPlaceholder puzzle={puzzle} />
@@ -196,6 +231,8 @@ export const PuzzlePage = ({ config }: { config: PuzzlePageConfig }) => {
   }, [config.huntId]);
 
   useInterval(fetchAllPuzzles, 10 * 1000);
+  // Presence (and, later, chat) for this puzzle.
+  usePuzzleSocket(config.puzzleId);
 
   React.useEffect(() => {
     if (puzzle) {

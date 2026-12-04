@@ -74,6 +74,8 @@ INSTALLED_APPS = [
     "rest_framework",
     "corsheaders",
     "guardian",
+    "channels",
+    "realtime",
 ]
 
 MIDDLEWARE = [
@@ -116,6 +118,8 @@ TEMPLATES = [
 ]
 
 WSGI_APPLICATION = "cardboard.wsgi.application"
+# Served over ASGI (uvicorn) so the same process handles websockets.
+ASGI_APPLICATION = "cardboard.asgi.application"
 
 # Password validation
 # https://docs.djangoproject.com/en/2.2/ref/settings/#auth-password-validators
@@ -352,6 +356,29 @@ CACHES = {
 
 if "rediss" in REDIS_URL:
     CACHES["default"]["OPTIONS"]["ssl_cert_reqs"] = None
+
+# Websockets (realtime app). The pub/sub layer keeps Redis connections low:
+# per web process, about one subscriber connection plus one for publishing.
+# Presence (realtime/presence.py) adds its own pool of up to
+# PRESENCE_REDIS_MAX_CONNECTIONS per process. Celery uses 1-2 per process
+# (CELERY_BROKER_POOL_LIMIT) and the cache a few more, so a web dyno with
+# 2 uvicorn workers needs roughly 2 * (2 + 4) + cache ≈ 15 at worst; keep
+# that in mind against the Redis plan's connection limit.
+_channel_host = {"address": REDIS_URL}
+if "rediss" in REDIS_URL:
+    _channel_host["ssl_cert_reqs"] = None
+CHANNEL_LAYERS = {
+    "default": {
+        "BACKEND": "channels_redis.pubsub.RedisPubSubChannelLayer",
+        "CONFIG": {"hosts": [_channel_host], "prefix": "cardboard-ws"},
+    }
+}
+
+PRESENCE_TTL_SECONDS = 60  # drop a viewer not heard from in this long
+PRESENCE_BROADCAST_INTERVAL_MS = 1000  # at most one viewer update/s per hunt
+PRESENCE_REDIS_MAX_CONNECTIONS = int(
+    os.environ.get("PRESENCE_REDIS_MAX_CONNECTIONS", "4")
+)
 
 # Use 64 bit primary keys
 DEFAULT_AUTO_FIELD = "django.db.models.BigAutoField"

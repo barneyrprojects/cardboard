@@ -115,7 +115,6 @@
   "puzzle-sheet-ready-body": "它是在本页加载后创建的。",
   "puzzle-sheet-ready-reload": "重新加载以显示",
   "puzzle-viewers": "查看者",
-  "puzzle-viewers-placeholder": "很快会在这里显示正在查看此谜题的人。",
   "puzzle-no-voice-rooms": "此活动没有设置语音频道。",
   "puzzle-chat": "聊天",
   "puzzle-chat-placeholder": "即将支持在此页面聊天。目前请使用该谜题的 Discord 频道。",
@@ -124,5 +123,11 @@
   "puzzle-chat-composer-placeholder": "聊天功能即将推出",
   "puzzle-not-found": "这道谜题已不存在。",
   "puzzle-resize-panes": "拖动以调整大小（双击重置）",
-  "send": "发送"
+  "send": "发送",
+  "viewer-idle": "空闲",
+  "viewers-count_one": "{{count}} 人正在查看",
+  "viewers-count_other": "{{count}} 人正在查看",
+  "viewers-sort-toggle": "按查看人数排序",
+  "viewers-connecting": "正在连接…",
+  "viewers-none": "暂时还没有其他人。"
 }

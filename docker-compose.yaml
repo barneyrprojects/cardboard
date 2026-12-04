@@ -31,7 +31,13 @@ services:
         condition: service_healthy
   web:
     build: .
-    command: python manage.py runserver 0.0.0.0:8000
+    # ASGI so the dev server also serves websockets (/ws/...). --reload
+    # restarts on Python changes, like runserver did.
+    command: >-
+      uvicorn cardboard.asgi:application --host 0.0.0.0 --port 8000
+      --reload --reload-dir accounts --reload-dir answers --reload-dir api
+      --reload-dir cardboard --reload-dir chat --reload-dir google_api_lib
+      --reload-dir hunts --reload-dir puzzles --reload-dir realtime
     volumes:
       - .:/usr/src/cardboard/:Z
       - /usr/src/cardboard/node_modules

@@ -14,6 +14,8 @@ export enum SOLVE_STATE_FILTER_OPTIONS {
   NEW_ONLY = 4, // Puzzles nobody has started (plus the metas they feed).
 }
 
+export type PuzzleSortKey = "priority" | "viewers";
+
 export interface FilterSlice {
   filterSlice: {
     filterValue: string;
@@ -21,9 +23,12 @@ export interface FilterSlice {
     tags: PuzzleTag[];
     voiceRoomFilter: VoiceRoomFilter;
     priorityDescending: boolean;
+    // "viewers": most-watched puzzles first (then the priority order).
+    sortBy: PuzzleSortKey;
 
     setFilterValue: (filterValue: string) => void;
     togglePrioritySort: () => void;
+    toggleViewersSort: () => void;
     setVoiceRoomFilter: (voiceRoomFilter: VoiceRoomFilter) => void;
     setSolveStateFilter: (solveStateFilter: SOLVE_STATE_FILTER_OPTIONS) => void;
     toggleFilterTag: (newTag: PuzzleTag) => void;
@@ -42,16 +47,29 @@ export const filterSlice: StateCreator<
     tags: [] as PuzzleTag[],
     voiceRoomFilter: "all" as VoiceRoomFilter,
     priorityDescending: true,
+    sortBy: "priority" as PuzzleSortKey,
 
     setFilterValue: (filterValue: string) => {
       set((state) => {
         state.filterSlice.filterValue = filterValue;
       });
     },
+    // First click on Priority (from the viewers sort) switches back to it;
+    // later clicks flip its direction.
     togglePrioritySort: () => {
       set((state) => {
-        state.filterSlice.priorityDescending =
-          !state.filterSlice.priorityDescending;
+        if (state.filterSlice.sortBy !== "priority") {
+          state.filterSlice.sortBy = "priority";
+        } else {
+          state.filterSlice.priorityDescending =
+            !state.filterSlice.priorityDescending;
+        }
+      });
+    },
+    toggleViewersSort: () => {
+      set((state) => {
+        state.filterSlice.sortBy =
+          state.filterSlice.sortBy === "viewers" ? "priority" : "viewers";
       });
     },
     setVoiceRoomFilter: (voiceRoomFilter: VoiceRoomFilter) => {

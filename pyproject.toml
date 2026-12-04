@@ -27,12 +27,16 @@ django-soft-delete = "^1.0.16"
 dj-database-url = "^2.3.0"
 whitenoise = "^6.8.2"
 psycopg2 = "^2.9.10"
+channels = "^4.3.2"
+channels-redis = "^4.3.0"
+uvicorn = {extras = ["standard"], version = "^0.55.0"}
 
 [tool.poetry.group.dev.dependencies]
 pre-commit = "*"
 black = "^26.10.1"
 coverage = "*"
 django-silk = "^5.0.2"
+daphne = "^4.2.3"
 
 [tool.isort]
 profile = "black"

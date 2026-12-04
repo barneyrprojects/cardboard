@@ -115,7 +115,6 @@
   "puzzle-sheet-ready-body": "Se creó después de cargar esta página.",
   "puzzle-sheet-ready-reload": "Recargar para verla",
   "puzzle-viewers": "Viendo",
-  "puzzle-viewers-placeholder": "Pronto verás aquí quién está mirando este acertijo.",
   "puzzle-no-voice-rooms": "Esta cacería no tiene salas de voz.",
   "puzzle-chat": "Chat",
   "puzzle-chat-placeholder": "Pronto podrás chatear desde esta página. Por ahora, usa el canal de Discord del acertijo.",
@@ -124,5 +123,11 @@
   "puzzle-chat-composer-placeholder": "El chat llegará pronto",
   "puzzle-not-found": "Este acertijo ya no existe.",
   "puzzle-resize-panes": "Arrastra para cambiar el tamaño (doble clic para restablecer)",
-  "send": "Enviar"
+  "send": "Enviar",
+  "viewer-idle": "inactivo",
+  "viewers-count_one": "{{count}} persona mirando",
+  "viewers-count_other": "{{count}} personas mirando",
+  "viewers-sort-toggle": "Ordenar por número de personas",
+  "viewers-connecting": "Conectando…",
+  "viewers-none": "Aún no hay nadie más aquí."
 }

@@ -12,6 +12,7 @@ import { filterSlice, FilterSlice } from "./filterSlice";
 import { huntSlice, HuntSlice } from "./huntSlice";
 import { modalSlice, ModalSlice } from "./modalSlice";
 import { puzzlesSlice, PuzzlesSlice } from "./puzzlesSlice";
+import { viewersSlice, ViewersSlice } from "./viewersSlice";
 
 export type RootState = AlertSlice &
   ChatSlice &
@@ -19,7 +20,8 @@ export type RootState = AlertSlice &
   FilterSlice &
   HuntSlice &
   ModalSlice &
-  PuzzlesSlice;
+  PuzzlesSlice &
+  ViewersSlice;
 
 export const useStore = create<
   RootState,
@@ -34,6 +36,7 @@ export const useStore = create<
       ...huntSlice(...a),
       ...modalSlice(...a),
       ...puzzlesSlice(...a),
+      ...viewersSlice(...a),
     }))
   )
 );

@@ -46,8 +46,12 @@ function priorityOf(puzzle: Puzzle): number {
 
 // Default dashboard order: solved puzzles last and feeders before metas (so
 // meta groups stay together), then priority, then status, then newest first.
-// `priorityDescending` flips only the priority step.
-export function makePuzzleComparator(priorityDescending = true) {
+// `priorityDescending` flips only the priority step. With `viewerCount`,
+// the most-watched puzzles come first, before priority.
+export function makePuzzleComparator(
+  priorityDescending = true,
+  viewerCount?: (puzzle: Puzzle) => number
+) {
   return (a: Puzzle, b: Puzzle) => {
     // Solved puzzles should appear below unsolved ones
     if (a.status == "SOLVED" && b.status != "SOLVED") {
@@ -60,6 +64,12 @@ export function makePuzzleComparator(priorityDescending = true) {
       return -1;
     } else if (a.is_meta && !b.is_meta) {
       return 1;
+    }
+    if (viewerCount) {
+      const viewerDiff = viewerCount(b) - viewerCount(a);
+      if (viewerDiff != 0) {
+        return viewerDiff;
+      }
     }
     if (priorityOf(a) != priorityOf(b)) {
       return priorityDescending

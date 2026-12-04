@@ -115,7 +115,6 @@
   "puzzle-sheet-ready-body": "It was created after this page loaded.",
   "puzzle-sheet-ready-reload": "Reload to show it",
   "puzzle-viewers": "Viewers",
-  "puzzle-viewers-placeholder": "Who's looking at this puzzle will show here soon.",
   "puzzle-no-voice-rooms": "No voice rooms set up for this hunt.",
   "puzzle-chat": "Chat",
   "puzzle-chat-placeholder": "Chatting from this page is coming soon. For now, use the puzzle's Discord channel.",
@@ -124,5 +123,11 @@
   "puzzle-chat-composer-placeholder": "Chat here is coming soon",
   "puzzle-not-found": "This puzzle doesn't exist any more.",
   "puzzle-resize-panes": "Drag to resize (double-click to reset)",
-  "send": "Send"
+  "send": "Send",
+  "viewer-idle": "idle",
+  "viewers-count_one": "{{count}} person viewing",
+  "viewers-count_other": "{{count}} people viewing",
+  "viewers-sort-toggle": "Sort by number of viewers",
+  "viewers-connecting": "Connecting…",
+  "viewers-none": "Nobody else is here yet."
 }

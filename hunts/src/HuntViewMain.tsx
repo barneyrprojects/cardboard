@@ -9,15 +9,21 @@ import useInterval from "@use-it/interval";
 import TagPill from "./TagPill";
 import { SiteHeader } from "./SiteHeader";
 import { makePuzzleComparator } from "./utils";
+import { useHuntViewers } from "./useHuntViewers";
+import { viewersOf } from "./viewersSlice";
 
 import { useStore, RootState } from "./store";
 import type { HuntId, PuzzleId, Puzzle, PuzzleTableData } from "./types";
 
 const makePuzzleTableData = (
   ids: Puzzle[],
-  priorityDescending: boolean
+  priorityDescending: boolean,
+  viewerCount?: (puzzle: Puzzle) => number
 ): PuzzleTableData[] => {
-  const puzzleComparator = makePuzzleComparator(priorityDescending);
+  const puzzleComparator = makePuzzleComparator(
+    priorityDescending,
+    viewerCount
+  );
   // Make a deep copy of everything first
   const rowsCopy: PuzzleTableData[] = ids.map((id) => ({
     ...id,
@@ -90,9 +96,28 @@ export const HuntViewMain = (props: { huntId: HuntId }) => {
     }
   }, [alert.id]);
 
+  // Live viewer counts over the hunt websocket. The 10s puzzle polling above
+  // stays as the fallback for everything else.
+  useHuntViewers(props.huntId);
+  const sortBy = useStore((state) => state.filterSlice.sortBy);
+  const viewersByPuzzle = useStore((state) => state.viewersSlice.byPuzzle);
+
   const tableData = React.useMemo(
-    () => makePuzzleTableData(Object.values(puzzles), priorityDescending),
-    [puzzles, priorityDescending]
+    () =>
+      makePuzzleTableData(
+        Object.values(puzzles),
+        priorityDescending,
+        sortBy === "viewers"
+          ? (puzzle) => viewersOf(viewersByPuzzle, puzzle.id).length
+          : undefined
+      ),
+    // Viewer changes only re-sort when sorting by viewers.
+    [
+      puzzles,
+      priorityDescending,
+      sortBy,
+      sortBy === "viewers" ? viewersByPuzzle : null,
+    ]
   );
 
   return (
