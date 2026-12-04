@@ -178,11 +178,7 @@ def extract_id_from_sheets_url(url) -> str:
 
 @shared_task(base=GoogleApiClientTask, bind=True)
 def add_puzzle_link_to_sheet(self, puzzle_url, sheet_url, puzzle_name) -> None:
-    req_body = {
-        "values": [
-            [f'=HYPERLINK("{puzzle_url}", "{puzzle_name}")']
-        ]
-    }
+    req_body = {"values": [[f'=HYPERLINK("{puzzle_url}", "{puzzle_name}")']]}
     self.sheets_service().spreadsheets().values().update(
         spreadsheetId=extract_id_from_sheets_url(sheet_url),
         range="B1:B1",

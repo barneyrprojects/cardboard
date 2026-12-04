@@ -39,6 +39,23 @@ function sendPuzzleChat(puzzleId: PuzzleId, content: string, nonce: string) {
   }).then(handleErrors);
 }
 
+function getPuzzleChatMessage(puzzleId: PuzzleId, messageId: number) {
+  return fetch(`${API_PREFIX}/puzzles/${puzzleId}/chat/${messageId}`).then(
+    handleErrors
+  );
+}
+
+// Resolves to the message either way: re-queued (200), or already sent /
+// not retryable yet (409, with its current state).
+function retryPuzzleChat(puzzleId: PuzzleId, messageId: number) {
+  return fetch(`${API_PREFIX}/puzzles/${puzzleId}/chat/${messageId}/retry`, {
+    method: "POST",
+    headers: { "X-CSRFToken": Cookies.get("csrftoken")! },
+  }).then((response) =>
+    response.status === 409 ? response.json() : handleErrors(response)
+  );
+}
+
 function getAnnouncements(huntId: HuntId) {
   return fetch(`${API_PREFIX}/hunts/${huntId}/announcements`).then(
     handleErrors
@@ -199,6 +216,8 @@ export default {
   getAnnouncements,
   markAnnouncementsRead,
   sendPuzzleChat,
+  getPuzzleChatMessage,
+  retryPuzzleChat,
   addPuzzle,
   deletePuzzle,
   updatePuzzle,

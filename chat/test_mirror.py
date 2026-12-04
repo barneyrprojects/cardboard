@@ -1,9 +1,11 @@
 """Two-way chat: Discord payload handling, the webhook sender and the API."""
 
+from datetime import timedelta
 from unittest.mock import MagicMock, patch
 
 import requests
 from django.test import TestCase, override_settings
+from django.utils import timezone
 from guardian.shortcuts import assign_perm
 from rest_framework.test import APIClient
 
@@ -309,6 +311,66 @@ class CardboardToDiscordTests(ChatTestBase):
         chat.tasks.send_chat_message(message.id)
         self.assertEqual(len(self.service.webhook_posts), 1)
 
+    def test_unexpected_error_marks_failed_and_broadcasts(self):
+        message = mirror.create_outgoing(self.puzzle, self.user, "hello")
+        for error in [
+            requests.ConnectionError("reset"),
+            ValueError("bad token"),
+            RuntimeError("soft time limit"),
+        ]:
+            message.status = ChatMessage.Status.PENDING
+            message.save()
+            self.service.webhook_error = error
+            with (
+                patch.object(mirror, "broadcast") as broadcast,
+                self.assertLogs("chat.mirror", "ERROR"),
+            ):
+                mirror.deliver(message)
+            message.refresh_from_db()
+            self.assertEqual(message.status, ChatMessage.Status.FAILED)
+            broadcast.assert_called_once()
+            self.assertEqual(broadcast.call_args.args[0].status, "failed")
+
+    def test_task_logs_start_and_outcome(self):
+        message = mirror.create_outgoing(self.puzzle, self.user, "hello")
+        with self.assertLogs("chat.tasks", "INFO") as logs:
+            chat.tasks.send_chat_message(message.id)
+        self.assertIn(f"send_chat_message start id={message.id}", logs.output[0])
+        self.assertIn("status=sent", logs.output[-1])
+
+    def test_task_marks_failed_on_unexpected_error(self):
+        self.service.webhook_error = OSError("broken pipe")
+        message = mirror.create_outgoing(self.puzzle, self.user, "hello")
+        with self.assertLogs("chat.mirror", "ERROR"):
+            chat.tasks.send_chat_message(message.id)
+        message.refresh_from_db()
+        self.assertEqual(message.status, ChatMessage.Status.FAILED)
+
+    def test_task_skips_a_message_another_task_is_sending(self):
+        from django.core.cache import cache
+
+        message = mirror.create_outgoing(self.puzzle, self.user, "hello")
+        cache.add(f"chat-send:{message.id}", 1, 60)
+        chat.tasks.send_chat_message(message.id)
+        self.assertEqual(self.service.webhook_posts, [])
+        cache.delete(f"chat-send:{message.id}")
+        chat.tasks.send_chat_message(message.id)
+        self.assertEqual(len(self.service.webhook_posts), 1)
+
+    def test_queue_failure_marks_failed(self):
+        message = mirror.create_outgoing(self.puzzle, self.user, "hello")
+        with (
+            patch.object(
+                chat.tasks.send_chat_message,
+                "delay",
+                side_effect=ConnectionError("redis"),
+            ),
+            self.assertLogs("chat.mirror", "ERROR"),
+        ):
+            mirror.queue_send(message)
+        message.refresh_from_db()
+        self.assertEqual(message.status, ChatMessage.Status.FAILED)
+
     def test_new_channel_gets_a_webhook_and_token_is_encrypted(self):
         room = ChatRoom.objects.create(name="New", service="FAKE")
         Puzzle.objects.create(
@@ -428,3 +490,73 @@ class ChatApiTests(ChatTestBase):
         self.client.force_authenticate(outsider)
         self.assertEqual(self.client.get(self.url).status_code, 403)
         self.assertEqual(self.client.post(self.url, {"content": "hi"}).status_code, 403)
+
+    def test_post_when_queue_is_down_returns_failed_message(self):
+        with patch.object(
+            chat.tasks.send_chat_message, "delay", side_effect=OSError("redis")
+        ):
+            with (
+                self.assertLogs("chat.mirror", "ERROR"),
+                self.captureOnCommitCallbacks(execute=True),
+            ):
+                response = self.client.post(self.url, {"content": "hi"}, format="json")
+        self.assertEqual(response.status_code, 201)
+        self.assertEqual(
+            ChatMessage.objects.get(pk=response.data["id"]).status, "failed"
+        )
+
+    def test_get_one_message_status(self):
+        message = mirror.create_outgoing(self.puzzle, self.user, "hi")
+        response = self.client.get(f"{self.url}/{message.id}")
+        self.assertEqual(response.status_code, 200)
+        self.assertEqual(response.data["status"], "pending")
+        other = Puzzle.objects.create(
+            name="Other", hunt=self.hunt, url="https://chat.test/other"
+        )
+        self.assertEqual(
+            self.client.get(
+                f"/api/v1/puzzles/{other.id}/chat/{message.id}"
+            ).status_code,
+            404,
+        )
+
+    def test_retry_failed_message_requeues_it(self):
+        message = mirror.create_outgoing(self.puzzle, self.user, "hi")
+        mirror.mark_failed(message)
+        with patch.object(chat.tasks.send_chat_message, "delay") as delay:
+            with self.captureOnCommitCallbacks(execute=True):
+                response = self.client.post(f"{self.url}/{message.id}/retry")
+        self.assertEqual(response.status_code, 200)
+        self.assertEqual(response.data["status"], "pending")
+        delay.assert_called_once_with(message.id)
+
+    def test_retry_stuck_pending_but_not_fresh_or_sent(self):
+        message = mirror.create_outgoing(self.puzzle, self.user, "hi")
+        retry_url = f"{self.url}/{message.id}/retry"
+        with patch.object(chat.tasks.send_chat_message, "delay") as delay:
+            # Just sent: still on its first try.
+            self.assertEqual(self.client.post(retry_url).status_code, 409)
+            ChatMessage.objects.filter(pk=message.pk).update(
+                created_at=timezone.now() - timedelta(minutes=1)
+            )
+            with self.captureOnCommitCallbacks(execute=True):
+                self.assertEqual(self.client.post(retry_url).status_code, 200)
+            delay.assert_called_once()
+            ChatMessage.objects.filter(pk=message.pk).update(status="sent")
+            self.assertEqual(self.client.post(retry_url).status_code, 409)
+
+    def test_only_the_sender_can_retry(self):
+        bob = Puzzler.objects.create_user(username="bob", password="x")
+        message = mirror.create_outgoing(self.puzzle, bob, "hi")
+        mirror.mark_failed(message)
+        response = self.client.post(f"{self.url}/{message.id}/retry")
+        self.assertEqual(response.status_code, 403)
+
+    def test_retry_then_late_original_task_sends_once(self):
+        message = mirror.create_outgoing(self.puzzle, self.user, "hi")
+        mirror.mark_failed(message)
+        mirror.retry(message)
+        # The retry's task and the original's late one both run.
+        chat.tasks.send_chat_message(message.id)
+        chat.tasks.send_chat_message(message.id)
+        self.assertEqual(len(self.service.webhook_posts), 1)

@@ -16,7 +16,7 @@ import chat.tasks
 import google_api_lib.tasks
 from answers.models import Answer
 from chat import announcements, mirror
-from chat.models import ChatRoom
+from chat.models import ChatMessage, ChatRoom
 from hunts.models import Hunt
 from puzzles.models import Puzzle, PuzzleModelError, is_ancestor
 from puzzles.puzzle_tag import META_COLOR, PuzzleTag, PuzzleTagColor
@@ -608,8 +608,38 @@ class PuzzleChatView(APIView):
                 {"detail": "This puzzle has no Discord channel."}, status=400
             )
         message = mirror.create_outgoing(puzzle, request.user, content, nonce)
-        transaction.on_commit(lambda: chat.tasks.send_chat_message.delay(message.id))
+        transaction.on_commit(lambda: mirror.queue_send(message))
         return Response(mirror.serialize(message), status=201)
+
+
+class PuzzleChatMessageView(APIView):
+    """One message sent from the puzzle page: GET its current state (the page
+    checks on one that has been "Sending…" too long), POST .../retry to send
+    a failed or stuck one again."""
+
+    permission_classes = [IsAuthenticated, HuntAccessPermission]
+
+    def _message(self, puzzle_id, message_id):
+        return get_object_or_404(
+            ChatMessage.objects.select_related("puzzle__chat_room"),
+            pk=message_id,
+            puzzle_id=puzzle_id,
+        )
+
+    def get(self, request, puzzle_id=None, message_id=None):
+        return Response(mirror.serialize(self._message(puzzle_id, message_id)))
+
+    def post(self, request, puzzle_id=None, message_id=None):
+        message = self._message(puzzle_id, message_id)
+        if message.author_id != request.user.id:
+            return Response(
+                {"detail": "Only the sender can retry a message."}, status=403
+            )
+        if not mirror.can_retry(message):
+            # Already sent, or still within its first try: say where it is.
+            return Response(mirror.serialize(message), status=409)
+        mirror.retry(message)
+        return Response(mirror.serialize(message))
 
 
 class HuntAnnouncementsView(APIView):
