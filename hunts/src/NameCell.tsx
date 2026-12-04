@@ -55,10 +55,12 @@ const PuzzleTitle = ({
   name,
   last_edited_on,
   is_solved,
+  href,
 }: {
   name: string;
   last_edited_on: string | null;
   is_solved: boolean;
+  href: string | null;
 }) => {
   return (
     <>
@@ -67,7 +69,19 @@ const PuzzleTitle = ({
           <LastActive last_edited_on={last_edited_on} />{" "}
         </>
       )}
-      <b>{name}</b>
+      {href ? (
+        <a
+          href={href}
+          className="cb-puzzle-link"
+          // On a meta row the surrounding span toggles the group: a click on
+          // the name should open the puzzle instead.
+          onClick={(e) => e.stopPropagation()}
+        >
+          <b>{name}</b>
+        </a>
+      ) : (
+        <b>{name}</b>
+      )}
     </>
   );
 };
@@ -80,6 +94,10 @@ export default function NameCell({
   value: string;
 }) {
   const huntId = useStore((store) => store.huntSlice.hunt.id);
+  const huntSlug = useStore((store) => store.huntSlice.hunt.slug);
+  const puzzlePageUrl = huntSlug
+    ? `/hunts/${huntSlug}/puzzles/${row.original.id}/`
+    : null;
   const { showModal } = useStore((store) => store.modalSlice);
   const { toggleCollapsed } = useStore((store) => store.collapsedPuzzlesSlice);
   const isExpanded = useStore(
@@ -120,6 +138,7 @@ export default function NameCell({
               name={value}
               last_edited_on={row.original.last_edited_on}
               is_solved={row.original.status === "SOLVED"}
+              href={puzzlePageUrl}
             ></PuzzleTitle>
           </span>
         ) : (
@@ -128,6 +147,7 @@ export default function NameCell({
               name={value}
               last_edited_on={row.original.last_edited_on}
               is_solved={row.original.status === "SOLVED"}
+              href={puzzlePageUrl}
             ></PuzzleTitle>
           </span>
         )}{" "}

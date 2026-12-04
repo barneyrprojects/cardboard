@@ -1,17 +1,10 @@
 import React from "react";
-import { Alert, Modal } from "react-bootstrap";
+import { Alert } from "react-bootstrap";
 import PropTypes from "prop-types";
 import { useTranslation } from "react-i18next";
 import api from "./api";
 import { PuzzleTable } from "./puzzle-table";
-import DeleteAnswerModal from "./DeleteAnswerModal";
-import DeletePuzzleModal from "./DeletePuzzleModal";
-import EditAnswerModal from "./EditAnswerModal";
-import EditNotesModal from "./EditNotesModal";
-import EditPuzzleModal from "./EditPuzzleModal";
-import AddPuzzleModal from "./AddPuzzleModal";
-import SubmitAnswerModal from "./SubmitAnswerModal";
-import EditPuzzleTagsModal from "./EditPuzzleTagsModal";
+import { ModalHost } from "./ModalHost";
 import useInterval from "@use-it/interval";
 import TagPill from "./TagPill";
 import { SiteHeader } from "./SiteHeader";
@@ -19,17 +12,6 @@ import { makePuzzleComparator } from "./utils";
 
 import { useStore, RootState } from "./store";
 import type { HuntId, PuzzleId, Puzzle, PuzzleTableData } from "./types";
-
-const MODAL_COMPONENTS: Record<string, any> = {
-  DELETE_PUZZLE: DeletePuzzleModal,
-  EDIT_PUZZLE: EditPuzzleModal,
-  ADD_PUZZLE: AddPuzzleModal,
-  SUBMIT_ANSWER: SubmitAnswerModal,
-  DELETE_ANSWER: DeleteAnswerModal,
-  EDIT_ANSWER: EditAnswerModal,
-  EDIT_NOTES: EditNotesModal,
-  EDIT_TAGS: EditPuzzleTagsModal,
-};
 
 const makePuzzleTableData = (
   ids: Puzzle[],
@@ -70,7 +52,6 @@ const makePuzzleTableData = (
 };
 
 export const HuntViewMain = (props: { huntId: HuntId }) => {
-  const modal = useStore((state) => state.modalSlice);
   const hunt = useStore((state) => state.huntSlice);
   const alert = useStore((state) => state.alertSlice);
   const { t } = useTranslation();
@@ -95,7 +76,6 @@ export const HuntViewMain = (props: { huntId: HuntId }) => {
 
   useInterval(fetchAllPuzzles, 10 * 1000);
 
-  const ModalComponent = MODAL_COMPONENTS[modal.type];
   React.useEffect(() => {
     api.getHunt(props.huntId).then((response) => {
       hunt.set(response);
@@ -167,14 +147,7 @@ export const HuntViewMain = (props: { huntId: HuntId }) => {
           filterSolved={filterSolved}
           filterTags={filterTags}
         />
-        <Modal
-          animation={false}
-          show={modal.show}
-          onHide={modal.hideModal}
-          scrollable={true}
-        >
-          {ModalComponent ? <ModalComponent {...modal.props} /> : null}
-        </Modal>
+        <ModalHost />
       </div>
     </>
   );

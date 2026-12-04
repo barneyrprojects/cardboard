@@ -29,6 +29,15 @@
             })
         </script>
 
+        <!-- Globals read by the React bundles. These must be defined before the
+             bundle scripts in page_content run, or the first render sees
+             undefined (e.g. the header logo requested /static/undefined). -->
+        <script>
+           LOGGED_IN_USER = `{% if user.first_name %}{{user.first_name}} {{user.last_name}}{% else %}{{ user.username }}{% endif %}{% if user.email %} ({{user.email}}){% endif %}`
+           APP_SHORT_TITLE = `{{ APP_SHORT_TITLE }}`
+           FAVICON = `{{ FAVICON }}`
+        </script>
+
         {% block head_content %}{% endblock %}
     </head>
 
@@ -53,11 +62,6 @@
                 <p class="small text-muted mb-0">Find us on <a href="https://github.com/cardinalitypuzzles/cardboard">GitHub</a></p>
             </div>
         </div>
-        <script>
-           LOGGED_IN_USER = `{% if user.first_name %}{{user.first_name}} {{user.last_name}}{% else %}{{ user.username }}{% endif %}{% if user.email %} ({{user.email}}){% endif %}`
-           APP_SHORT_TITLE = `{{ APP_SHORT_TITLE }}`
-           FAVICON = `{{ FAVICON }}`
-        </script>
     </body>
 
 

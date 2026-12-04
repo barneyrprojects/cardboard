@@ -155,6 +155,209 @@ body {
   user-select: none;
 }
 
+/* ---- Puzzle page: chat/voice pane | splitter | header + sheet ---- */
+body:has(.cb-puzzle-page-root) {
+  margin-bottom: 0;
+  overflow: hidden;
+}
+
+body:has(.cb-puzzle-page-root) .pb-2 {
+  padding-bottom: 0 !important;
+}
+
+body:has(.cb-puzzle-page-root) .cb-footer {
+  display: none;
+}
+
+.cb-puzzle-page,
+.cb-puzzle-page-status {
+  display: flex;
+  height: 100vh;
+  width: 100%;
+}
+
+.cb-puzzle-page-status {
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  gap: 0.5rem;
+}
+
+.cb-puzzle-page.cb-dragging {
+  cursor: col-resize;
+  user-select: none;
+}
+
+.cb-puzzle-left-wrap {
+  flex: none;
+  min-width: 0;
+  height: 100%;
+}
+
+.cb-puzzle-left {
+  display: flex;
+  flex-direction: column;
+  height: 100%;
+  background-color: var(--bs-tertiary-bg);
+}
+
+.cb-puzzle-left-top {
+  display: flex;
+  align-items: center;
+  gap: 0.5rem;
+  padding: 0.5rem 0.75rem;
+  border-bottom: 1px solid var(--bs-border-color);
+}
+
+.cb-back-link {
+  font-size: 0.85rem;
+  text-decoration: none;
+}
+
+.cb-pane-section {
+  padding: 0.5rem 0.75rem;
+  border-bottom: 1px solid var(--bs-border-color);
+}
+
+.cb-pane-section-title {
+  font-size: 0.7rem;
+  font-weight: 700;
+  letter-spacing: 0.06em;
+  text-transform: uppercase;
+  color: var(--bs-secondary-color);
+  margin-bottom: 0.35rem;
+}
+
+.cb-chat-pane {
+  display: flex;
+  flex-direction: column;
+  flex: 1 1 auto;
+  min-height: 0;
+  padding: 0.5rem 0.75rem 0.75rem;
+}
+
+.cb-chat-messages {
+  flex: 1 1 auto;
+  min-height: 0;
+  overflow-y: auto;
+}
+
+.cb-chat-composer {
+  display: flex;
+  gap: 0.5rem;
+  align-items: flex-end;
+  padding-top: 0.5rem;
+  border-top: 1px solid var(--bs-border-color);
+}
+
+.cb-chat-composer textarea {
+  resize: none;
+}
+
+.cb-splitter {
+  flex: none;
+  width: 6px;
+  cursor: col-resize;
+  background-color: var(--bs-border-color);
+  touch-action: none;
+}
+
+.cb-splitter:hover,
+.cb-splitter:focus-visible,
+.cb-dragging .cb-splitter {
+  background-color: var(--bs-primary);
+  outline: none;
+}
+
+.cb-puzzle-right {
+  display: flex;
+  flex-direction: column;
+  flex: 1 1 auto;
+  min-width: 0;
+  height: 100%;
+}
+
+.cb-puzzle-header {
+  padding: 0.4rem 0.75rem;
+  border-bottom: 1px solid var(--bs-border-color);
+}
+
+.cb-puzzle-header-title {
+  display: flex;
+  align-items: center;
+  gap: 0.5rem;
+  min-width: 0;
+}
+
+.cb-puzzle-name {
+  font-size: 1.1rem;
+  font-weight: 700;
+  text-decoration: none;
+}
+
+.cb-puzzle-header-fields {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 0.5rem 0.75rem;
+  margin-top: 0.25rem;
+}
+
+.cb-puzzle-header-tags {
+  min-width: 6rem;
+}
+
+.cb-sheet-frame {
+  position: relative;
+  flex: 1 1 auto;
+  min-height: 0;
+}
+
+.cb-sheet-frame iframe {
+  width: 100%;
+  height: 100%;
+  border: 0;
+  display: block;
+}
+
+.cb-sheet-overlay {
+  position: absolute;
+  inset: 0;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  background-color: var(--bs-body-bg);
+  color: var(--bs-secondary-color);
+}
+
+.cb-sheet-overlay-clear {
+  background-color: transparent;
+}
+
+.cb-sheet-empty {
+  flex: 1 1 auto;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  text-align: center;
+  padding: 2rem;
+}
+
+.cb-sheet-empty-icon {
+  font-size: 2.5rem;
+  margin-bottom: 0.5rem;
+}
+
+.cb-puzzle-link {
+  color: inherit;
+  text-decoration: none;
+}
+
+.cb-puzzle-link:hover {
+  text-decoration: underline;
+}
+
 .bootstrap .btn-add-puzzle {
   background-image: linear-gradient(135deg, #7f1d3a 0%, #b81d38 55%, #cf4a5f 100%);
   border-color: transparent;

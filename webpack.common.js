@@ -1,10 +1,15 @@
 const path = require("path");
 
 module.exports = {
-  entry: "./hunts/src/index.tsx",
+  entry: {
+    // Hunt dashboard (all_puzzles_react.html)
+    main: "./hunts/src/index.tsx",
+    // Single-puzzle workspace (puzzle_page.html)
+    puzzle: "./hunts/src/puzzle/index.tsx",
+  },
   output: {
     path: path.resolve(__dirname, "hunts/static"),
-    filename: "main.js",
+    filename: "[name].js",
   },
   resolve: {
     extensions: [".js", ".jsx", ".ts", ".tsx"],

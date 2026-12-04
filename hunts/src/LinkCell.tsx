@@ -8,7 +8,7 @@ import { faPuzzlePiece } from "@fortawesome/free-solid-svg-icons";
 import { useStore } from "./store";
 import type { Puzzle, PuzzleRow } from "./types";
 
-const createSheetLink = (puzzle: Puzzle) => {
+export const createSheetLink = (puzzle: Puzzle) => {
   return `${SHEET_REDIRECT_BASE}/${puzzle.id}`;
 };
 
@@ -16,7 +16,7 @@ const hasDiscordLink = (puzzle: Puzzle) => {
   return !!puzzle.chat_room?.text_channel_url;
 };
 
-const createDiscordLink = (puzzle: Puzzle, chatVersion: number) => {
+export const createDiscordLink = (puzzle: Puzzle, chatVersion: number) => {
   if (!hasDiscordLink(puzzle)) {
     return "";
   }

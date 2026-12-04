@@ -371,3 +371,117 @@ class TestVoiceRoomSettings(TestCase):
         with override_settings(CHAT_DEFAULT_SERVICE="DISCORD"):
             self.client.post(self.sync_url)
         mock_sync.assert_not_called()
+
+
+# Render {% static %} without needing collectstatic's manifest first.
+@override_settings(
+    STORAGES={
+        "default": {"BACKEND": "django.core.files.storage.FileSystemStorage"},
+        "staticfiles": {
+            "BACKEND": "django.contrib.staticfiles.storage.StaticFilesStorage"
+        },
+    }
+)
+class TestPuzzlePage(TestCase):
+    SHEET_ID = "1AbC-def_GHI"
+
+    def setUp(self):
+        self.user = Puzzler.objects.create_user(
+            username="solver", email="solver@ing.com", password="testingpwd"
+        )
+        self.hunt = Hunt.objects.create(name="page hunt", url="page.test")
+        self.other_hunt = Hunt.objects.create(name="other hunt", url="other.test")
+        assign_perm("hunt_access", self.user, self.hunt)
+        self.puzzle = Puzzle.objects.create(
+            name="Sheet Puzzle",
+            hunt=self.hunt,
+            url="https://page.test/puzzle",
+            sheet=f"https://docs.google.com/spreadsheets/d/{self.SHEET_ID}/edit",
+        )
+        self.other_puzzle = Puzzle.objects.create(
+            name="Elsewhere", hunt=self.other_hunt, url="https://other.test/p"
+        )
+
+    def url(self, hunt, puzzle_pk):
+        return f"/hunts/{hunt.slug}/puzzles/{puzzle_pk}/"
+
+    def test_requires_login(self):
+        response = self.client.get(self.url(self.hunt, self.puzzle.pk))
+        self.assertEqual(response.status_code, 302)
+        self.assertTrue(response["Location"].startswith("/?next="))
+
+    def test_requires_hunt_access(self):
+        Puzzler.objects.create_user(
+            username="outsider", email="out@ing.com", password="testingpwd"
+        )
+        self.client.login(username="outsider", password="testingpwd")
+        response = self.client.get(self.url(self.hunt, self.puzzle.pk))
+        self.assertEqual(response.status_code, 403)
+
+    def test_renders_with_sheet_embed(self):
+        self.client.login(username="solver", password="testingpwd")
+        response = self.client.get(self.url(self.hunt, self.puzzle.pk))
+        self.assertEqual(response.status_code, 200)
+        self.assertTemplateUsed(response, "puzzle_page.html")
+        config = response.context["puzzle_page_config"]
+        self.assertEqual(config["puzzleId"], self.puzzle.pk)
+        self.assertEqual(config["huntSlug"], self.hunt.slug)
+        self.assertEqual(
+            config["sheetEmbedUrl"],
+            f"https://docs.google.com/spreadsheets/d/{self.SHEET_ID}/edit"
+            "?authuser=solver%40ing.com&rm=embedded",
+        )
+        self.assertContains(response, 'id="puzzle-page-config"')
+        self.assertContains(response, "puzzle.js")
+
+    def test_puzzle_from_another_hunt_is_404(self):
+        # Even with access to both hunts, the hunt in the URL must match.
+        assign_perm("hunt_access", self.user, self.other_hunt)
+        self.client.login(username="solver", password="testingpwd")
+        response = self.client.get(self.url(self.hunt, self.other_puzzle.pk))
+        self.assertEqual(response.status_code, 404)
+
+    def test_missing_puzzle_is_404(self):
+        self.client.login(username="solver", password="testingpwd")
+        response = self.client.get(self.url(self.hunt, 999999))
+        self.assertEqual(response.status_code, 404)
+
+    def test_puzzle_without_sheet(self):
+        self.client.login(username="solver", password="testingpwd")
+        no_sheet = Puzzle.objects.create(
+            name="No Sheet", hunt=self.hunt, url="https://page.test/none"
+        )
+        response = self.client.get(self.url(self.hunt, no_sheet.pk))
+        self.assertEqual(response.status_code, 200)
+        config = response.context["puzzle_page_config"]
+        self.assertEqual(config["sheetUrl"], "")
+        self.assertIsNone(config["sheetEmbedUrl"])
+
+
+class TestSheetEmbedUrl(TestCase):
+    def test_google_sheet(self):
+        from .views import sheet_embed_url
+
+        self.assertEqual(
+            sheet_embed_url(
+                "https://docs.google.com/spreadsheets/d/abc_123-X/edit#gid=0",
+                "a+b@x.com",
+            ),
+            "https://docs.google.com/spreadsheets/d/abc_123-X/edit"
+            "?authuser=a%2Bb%40x.com&rm=embedded",
+        )
+
+    def test_no_email(self):
+        from .views import sheet_embed_url
+
+        self.assertEqual(
+            sheet_embed_url("https://docs.google.com/spreadsheets/d/abc/edit", ""),
+            "https://docs.google.com/spreadsheets/d/abc/edit?rm=embedded",
+        )
+
+    def test_not_a_google_sheet(self):
+        from .views import sheet_embed_url
+
+        self.assertIsNone(sheet_embed_url("https://example.com/sheet", "a@x.com"))
+        self.assertIsNone(sheet_embed_url(None, "a@x.com"))
+        self.assertIsNone(sheet_embed_url("", "a@x.com"))

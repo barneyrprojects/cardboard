@@ -1,4 +1,6 @@
 import logging
+import re
+from urllib.parse import urlencode
 
 from django.conf import settings
 from django.contrib import messages
@@ -16,7 +18,7 @@ from guardian.decorators import permission_required_or_403
 from guardian.shortcuts import assign_perm, get_objects_for_user
 
 from google_api_lib.tasks import sync_drive_permissions_for_hunt
-from puzzles.models import PuzzleTag
+from puzzles.models import Puzzle, PuzzleTag
 
 from .chart_utils import get_chart_data
 from .forms import HuntForm, HuntSettingsForm
@@ -260,3 +262,53 @@ class ReactHuntView(LoginRequiredMixin, View):
             "hunt_pk": hunt.pk,
         }
         return render(request, "all_puzzles_react.html", context)
+
+
+_SHEET_ID_RE = re.compile(r"/spreadsheets/d/([A-Za-z0-9_-]+)")
+
+
+def sheet_embed_url(sheet_url, email=None):
+    """
+    The URL to show a puzzle's Google Sheet in an iframe, or None if the sheet
+    isn't a Google Sheet we can embed. authuser picks the right signed-in
+    Google account when the user has several; rm=embedded drops Sheets'
+    own chrome so it fits the pane.
+    """
+    if not sheet_url:
+        return None
+    match = _SHEET_ID_RE.search(sheet_url)
+    if not match:
+        return None
+    params = {}
+    if email:
+        params["authuser"] = email
+    params["rm"] = "embedded"
+    return f"https://docs.google.com/spreadsheets/d/{match.group(1)}/edit?" + urlencode(
+        params
+    )
+
+
+class ReactPuzzleView(LoginRequiredMixin, View):
+    """A single puzzle's workspace: sheet on one side, chat/voice on the other."""
+
+    login_url = "/"
+    redirect_field_name = "next"
+
+    def get(self, request, hunt_slug, puzzle_pk):
+        hunt = Hunt.get_object_or_404(user=request.user, slug=hunt_slug)
+        if not request.user.has_perm("hunt_access", hunt):
+            raise PermissionDenied()
+        # A puzzle id from another hunt is a 404, not a way into that hunt.
+        puzzle = get_object_or_404(Puzzle, pk=puzzle_pk, hunt=hunt)
+
+        context = {
+            "hunt_pk": hunt.pk,
+            "puzzle_page_config": {
+                "huntId": hunt.pk,
+                "huntSlug": hunt.slug,
+                "puzzleId": puzzle.pk,
+                "sheetUrl": puzzle.sheet or "",
+                "sheetEmbedUrl": sheet_embed_url(puzzle.sheet, request.user.email),
+            },
+        }
+        return render(request, "puzzle_page.html", context)
