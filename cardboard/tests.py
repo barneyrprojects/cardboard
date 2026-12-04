@@ -79,6 +79,53 @@ class TestLogout(TestCase):
         self.assertNotContains(response, 'href="%s"' % reverse("logout"))
 
 
+class TestDatabaseConnections(TestCase):
+    """Heroku Postgres allows ~20 connections per role (see settings.py)."""
+
+    def test_not_persistent_and_named(self):
+        from django.conf import settings
+
+        db = settings.DATABASES["default"]
+        self.assertEqual(db["CONN_MAX_AGE"], 0)
+        self.assertTrue(db["CONN_HEALTH_CHECKS"])
+        self.assertEqual(
+            db["OPTIONS"]["application_name"], f"cb:{settings.PROCESS_NAME}"
+        )
+
+    def test_request_thread_closes_its_connection(self):
+        # Under ASGI each request's sync code runs on its own thread. With
+        # persistent connections every such thread kept one open; now the end
+        # of the request closes it.
+        import threading
+
+        from django.core import signals
+        from django.db import connection
+
+        state = {}
+
+        def request_on_a_thread():
+            with connection.cursor() as cursor:
+                cursor.execute("SELECT 1")
+            state["open_during"] = connection.connection is not None
+            signals.request_finished.send(sender=self.__class__)
+            state["open_after"] = connection.connection is not None
+
+        thread = threading.Thread(target=request_on_a_thread)
+        thread.start()
+        thread.join()
+        self.assertTrue(state["open_during"])
+        self.assertFalse(state["open_after"])
+
+    def test_report_runs(self):
+        from io import StringIO
+
+        from django.core.management import call_command
+
+        out = StringIO()
+        call_command("db_connection_report", stdout=out)
+        self.assertIn("database connections", out.getvalue())
+
+
 class TestRedisConnectionBudget(TestCase):
     """Every Redis client is capped and named (see settings.py)."""
 

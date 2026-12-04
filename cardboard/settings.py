@@ -34,6 +34,18 @@ def strtobool(val):
     return str(val).lower() in ("y", "yes", "t", "true", "on", "1")
 
 
+def _env_int(name, default):
+    return int(os.environ.get(name, default))
+
+
+# Which process this is, used to name its Redis and database connections:
+# Heroku sets DYNO ("web.1", "worker.1", "bot.1", "run.1234"); docker-compose
+# sets CARDBOARD_PROCESS.
+PROCESS_NAME = (
+    os.environ.get("DYNO") or os.environ.get("CARDBOARD_PROCESS") or "local"
+).replace(" ", "_")
+
+
 # SECURITY WARNING: don't run with debug turned on in production!
 DEBUG = strtobool(os.environ.get("DEBUG", "false"))
 
@@ -190,8 +202,25 @@ REST_FRAMEWORK = {
 
 import dj_database_url
 
+# Database connections. Heroku Postgres's Essential plans allow 20 per
+# database role, shared by every dyno ("too many connections for role").
+# Under ASGI, Django runs each request's sync code on a fresh thread, and a
+# persistent connection (CONN_MAX_AGE > 0) belongs to its thread, so they
+# piled up: one user with three tabs open reached 17 within a minute, all
+# idle. As Django's docs advise for ASGI, connections are closed at the end
+# of each request (and after each websocket database call) instead. Opening
+# one costs a few milliseconds. DB_CONN_MAX_AGE can turn reuse back on for a
+# process that runs everything on one thread (the bot, a Celery child).
+# Each connection is named after its process; see db_connection_report.
 DATABASES = {}
-DATABASES["default"] = dj_database_url.config(conn_max_age=600, ssl_require=False)
+DATABASES["default"] = dj_database_url.config(
+    conn_max_age=_env_int("DB_CONN_MAX_AGE", 0),
+    conn_health_checks=True,
+    ssl_require=False,
+)
+DATABASES["default"].setdefault("OPTIONS", {})[
+    "application_name"
+] = f"cb:{PROCESS_NAME}"
 DATABASES["default"]["TEST"] = {"NAME": "test_cardboard"}
 
 # Keeps tests from reaching Google, Discord, or the real Celery queue.
@@ -338,22 +367,11 @@ class TaskPriority(Enum):
 # the release phase) add a couple while they run.
 REDIS_URL = os.environ.get("REDIS_URL", "redis://")
 REDIS_SSL = REDIS_URL.startswith("rediss://")
-# Heroku sets DYNO ("web.1", "worker.1", "bot.1", "run.1234"); docker-compose
-# sets CARDBOARD_PROCESS.
-PROCESS_NAME = (
-    os.environ.get("DYNO") or os.environ.get("CARDBOARD_PROCESS") or "local"
-).replace(" ", "_")
-
-
 REDIS_CLIENT_NAME_PREFIX = f"cb:{PROCESS_NAME}"
 
 
 def redis_client_name(part):
     return f"{REDIS_CLIENT_NAME_PREFIX}:{part}"
-
-
-def _env_int(name, default):
-    return int(os.environ.get(name, default))
 
 
 # Ping idle pooled connections before reuse, so ones Redis or the network
