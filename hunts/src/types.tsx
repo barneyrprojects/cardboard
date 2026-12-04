@@ -52,6 +52,49 @@ export interface VoiceRoom {
   id: VoiceRoomId;
   name: string;
   invite_url: string;
+  // The Discord voice channel, for occupancy (see voiceOccupancy).
+  channel_id: string;
+}
+
+// A message in a puzzle's chat, mirrored with its Discord channel.
+export interface ChatAttachment {
+  url: string;
+  filename: string;
+  content_type: string;
+  width: number | null;
+  height: number | null;
+}
+
+export interface ChatEmbed {
+  title: string;
+  description: string;
+  url: string;
+  image?: string;
+  fields: { name: string; value: string }[];
+}
+
+export interface ChatMessage {
+  // Server id; optimistic copies use a negative id until the server answers.
+  id: number;
+  nonce: string;
+  source: "discord" | "cardboard";
+  status: "pending" | "sent" | "failed";
+  discord_message_id: string | null;
+  author: {
+    name: string;
+    avatar_url: string;
+    user_id: number | null;
+    is_bot: boolean;
+  };
+  content: string;
+  attachments: ChatAttachment[];
+  embeds: ChatEmbed[];
+  // Discord user id -> display name, for <@id> mentions.
+  mentions: Record<string, string>;
+  pinned: boolean;
+  created_at: string;
+  edited_at: string | null;
+  deleted: boolean;
 }
 
 export interface Puzzle {

@@ -12,6 +12,49 @@ class FakeChatService(ChatService):
         self.renamed_channels = dict()
         # category name -> [{"id", "name", "position"}], set up by tests
         self.voice_channels_by_category = dict()
+        self.reset_chat()
+
+    def reset_chat(self):
+        """Two-way chat state; tests call this in setUp (this is a singleton)."""
+        self.webhooks = dict()  # channel id -> {"id", "token"}
+        self.webhook_posts = []  # kwargs of each execute_webhook call
+        self.webhook_error = None  # exception to raise from execute_webhook
+        self.channel_history = dict()  # channel id -> [message JSON]
+        self.channel_pins = dict()  # channel id -> [message JSON]
+        self._next_message_id = 9000
+
+    def create_webhook(self, channel_id):
+        webhook = {"id": f"wh-{channel_id}", "token": f"token-{channel_id}"}
+        self.webhooks[channel_id] = webhook
+        return webhook
+
+    def execute_webhook(self, webhook_id, token, content, username, avatar_url=None):
+        if self.webhook_error:
+            error, self.webhook_error = self.webhook_error, None
+            raise error
+        self.webhook_posts.append(
+            {
+                "webhook_id": webhook_id,
+                "token": token,
+                "content": content,
+                "username": username,
+                "avatar_url": avatar_url,
+            }
+        )
+        self._next_message_id += 1
+        return {
+            "id": str(self._next_message_id),
+            "webhook_id": webhook_id,
+            "content": content,
+            "timestamp": "2026-01-01T00:00:00+00:00",
+            "author": {"id": webhook_id, "username": username, "bot": True},
+        }
+
+    def get_channel_messages(self, channel_id, limit=100):
+        return self.channel_history.get(channel_id, [])[:limit]
+
+    def get_pinned_messages(self, channel_id):
+        return self.channel_pins.get(channel_id, [])
 
     def create_text_channel(self, guild_id, name, *args, **kwargs):
         channel_id = name + "-text"

@@ -1,5 +1,5 @@
 import React from "react";
-import { Alert, Badge, Button, Spinner } from "react-bootstrap";
+import { Alert, Badge, Spinner } from "react-bootstrap";
 import { useTranslation } from "react-i18next";
 import useInterval from "@use-it/interval";
 
@@ -16,9 +16,13 @@ import type { Puzzle, PuzzleRow } from "../types";
 import type { PuzzlePageConfig } from "./config";
 import { ViewerAvatar } from "../ViewersCell";
 import { viewersOf } from "../viewersSlice";
+import { ChatPane } from "./ChatPane";
 import { SheetPane } from "./SheetPane";
+import { useChat } from "./useChat";
 import { usePuzzleSocket } from "./usePuzzleSocket";
 import { useSplitter } from "./useSplitter";
+
+type Chat = ReturnType<typeof useChat>;
 
 // The dashboard cells take a table row; give them a one-puzzle row.
 const rowFor = (puzzle: Puzzle): PuzzleRow => ({
@@ -79,51 +83,10 @@ function ViewerList({ puzzle }: { puzzle: Puzzle }) {
   );
 }
 
-function ChatPlaceholder({ puzzle }: { puzzle: Puzzle }) {
-  const { t } = useTranslation();
-  const chatVersion = useStore((store) => store.chatSlice.version);
-  const discordLink = createDiscordLink(puzzle, chatVersion);
-
-  return (
-    <section className="cb-chat-pane">
-      <h2 className="cb-pane-section-title">{t("puzzle-chat")}</h2>
-      <div className="cb-chat-messages">
-        <p className="text-body-secondary small mb-2">
-          {t("puzzle-chat-placeholder")}
-        </p>
-        {discordLink ? (
-          <a
-            className="btn btn-sm btn-outline-primary"
-            href={discordLink}
-            target="_blank"
-            rel="noopener noreferrer"
-          >
-            {t("puzzle-chat-open-discord")}
-          </a>
-        ) : (
-          <p className="text-body-secondary small mb-0">
-            {t("puzzle-chat-no-channel")}
-          </p>
-        )}
-      </div>
-      <form className="cb-chat-composer" onSubmit={(e) => e.preventDefault()}>
-        <textarea
-          className="form-control form-control-sm"
-          rows={2}
-          placeholder={t("puzzle-chat-composer-placeholder")}
-          disabled
-        />
-        <Button type="submit" size="sm" disabled>
-          {t("send")}
-        </Button>
-      </form>
-    </section>
-  );
-}
-
-function LeftPane({ puzzle }: { puzzle: Puzzle }) {
+function LeftPane({ puzzle, chat }: { puzzle: Puzzle; chat: Chat }) {
   const { t } = useTranslation();
   const hunt = useStore((store) => store.huntSlice.hunt);
+  const chatVersion = useStore((store) => store.chatSlice.version);
   const row = rowFor(puzzle);
 
   return (
@@ -155,7 +118,10 @@ function LeftPane({ puzzle }: { puzzle: Puzzle }) {
         <ViewerList puzzle={puzzle} />
       </PaneSection>
 
-      <ChatPlaceholder puzzle={puzzle} />
+      <ChatPane
+        chat={chat}
+        discordLink={createDiscordLink(puzzle, chatVersion) || null}
+      />
     </div>
   );
 }
@@ -231,8 +197,26 @@ export const PuzzlePage = ({ config }: { config: PuzzlePageConfig }) => {
   }, [config.huntId]);
 
   useInterval(fetchAllPuzzles, 10 * 1000);
-  // Presence (and, later, chat) for this puzzle.
-  usePuzzleSocket(config.puzzleId);
+  // Presence, chat and voice occupancy for this puzzle, over one websocket.
+  const chat = useChat(config.puzzleId, { name: window.LOGGED_IN_USER });
+  const { connected } = usePuzzleSocket(
+    config.puzzleId,
+    chat.handleSocketMessage
+  );
+  // After a dropped connection, catch up on chat missed meanwhile.
+  const everConnected = React.useRef(false);
+  const dropped = React.useRef(false);
+  React.useEffect(() => {
+    if (connected) {
+      if (dropped.current) {
+        dropped.current = false;
+        chat.reload();
+      }
+      everConnected.current = true;
+    } else if (everConnected.current) {
+      dropped.current = true;
+    }
+  }, [connected]);
 
   React.useEffect(() => {
     if (puzzle) {
@@ -270,7 +254,7 @@ export const PuzzlePage = ({ config }: { config: PuzzlePageConfig }) => {
       className={`cb-puzzle-page${dragging ? " cb-dragging" : ""}`}
     >
       <div className="cb-puzzle-left-wrap" style={{ width: leftWidth }}>
-        <LeftPane puzzle={puzzle} />
+        <LeftPane puzzle={puzzle} chat={chat} />
       </div>
       <div
         className="cb-splitter"

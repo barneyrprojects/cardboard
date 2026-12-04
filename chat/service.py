@@ -83,3 +83,40 @@ class ChatService:
         """Names of all channel categories in the guild, or None if the service
         couldn't be reached. Used to suggest a name when none matches."""
         raise NotImplementedError
+
+    # Two-way chat (see chat.mirror).
+
+    def create_webhook(self, channel_id):
+        """Creates a webhook in the text channel; returns {"id", "token"},
+        or None if it couldn't."""
+        raise NotImplementedError
+
+    def execute_webhook(self, webhook_id, token, content, username, avatar_url=None):
+        """Posts content through the webhook as username and returns the
+        created message (Discord's JSON). Raises WebhookGone if the webhook no
+        longer exists, RateLimited if asked to slow down, and ChatServiceError
+        for anything else."""
+        raise NotImplementedError
+
+    def get_channel_messages(self, channel_id, limit=100):
+        """The channel's latest messages (Discord's JSON, newest first), or
+        None if they couldn't be fetched."""
+        raise NotImplementedError
+
+    def get_pinned_messages(self, channel_id):
+        """The channel's pinned messages (Discord's JSON), or None."""
+        raise NotImplementedError
+
+
+class ChatServiceError(Exception):
+    pass
+
+
+class WebhookGone(ChatServiceError):
+    """The webhook was deleted (in Discord, or with its channel)."""
+
+
+class RateLimited(ChatServiceError):
+    def __init__(self, retry_after):
+        super().__init__(f"rate limited, retry after {retry_after}s")
+        self.retry_after = retry_after

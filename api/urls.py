@@ -72,6 +72,11 @@ urlpatterns = [
         name="answer_detail",
     ),
     path("v1/puzzles/<int:puzzle_id>/notes", notes_detail, name="notes_detail"),
+    path(
+        "v1/puzzles/<int:puzzle_id>/chat",
+        views.PuzzleChatView.as_view(),
+        name="puzzle_chat",
+    ),
     path("v1/puzzles/<int:puzzle_id>/tags", tag_list, name="tag_list"),
     path(
         "v1/puzzles/<int:puzzle_id>/tags/<int:pk>",

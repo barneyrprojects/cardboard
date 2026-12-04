@@ -686,8 +686,18 @@ class VoiceRoomApiTests(CardboardTestCase, APITestCase):
         self.assertEqual(
             response.data["voice_rooms"],
             [
-                {"id": self.room_a.pk, "name": "Room A", "invite_url": "https://a.b/a"},
-                {"id": self.room_b.pk, "name": "Room B", "invite_url": ""},
+                {
+                    "id": self.room_a.pk,
+                    "name": "Room A",
+                    "invite_url": "https://a.b/a",
+                    "channel_id": "a",
+                },
+                {
+                    "id": self.room_b.pk,
+                    "name": "Room B",
+                    "invite_url": "",
+                    "channel_id": "b",
+                },
             ],
         )
 

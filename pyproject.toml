@@ -30,6 +30,8 @@ psycopg2 = "^2.9.10"
 channels = "^4.3.2"
 channels-redis = "^4.3.0"
 uvicorn = {extras = ["standard"], version = "^0.55.0"}
+uvicorn-worker = "^0.4.0"
+cryptography = "^51.0.1"
 
 [tool.poetry.group.dev.dependencies]
 pre-commit = "*"

@@ -40,7 +40,7 @@ class PuzzleNotesSerializer(serializers.ModelSerializer):
 class VoiceRoomSerializer(serializers.ModelSerializer):
     class Meta:
         model = VoiceRoom
-        fields = ("id", "name", "invite_url")
+        fields = ("id", "name", "invite_url", "channel_id")
         read_only_fields = fields
 
 

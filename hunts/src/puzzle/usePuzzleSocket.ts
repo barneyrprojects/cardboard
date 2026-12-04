@@ -16,7 +16,7 @@ export function usePuzzleSocket(
   puzzleId: PuzzleId,
   onOtherMessage?: (data: any) => void
 ) {
-  const { setPuzzleViewers, setConnected } = useStore(
+  const { setPuzzleViewers, setConnected, setVoiceOccupancy } = useStore(
     (store) => store.viewersSlice
   );
   const connected = useStore((store) => store.viewersSlice.connected);
@@ -27,6 +27,8 @@ export function usePuzzleSocket(
     onMessage: (data) => {
       if (data.type === "viewers") {
         setPuzzleViewers(data.puzzle_id as PuzzleId, data.viewers);
+      } else if (data.type === "voice_occupancy") {
+        setVoiceOccupancy(data.channels);
       } else {
         onOtherMessage?.(data);
       }

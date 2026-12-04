@@ -10,10 +10,12 @@ from django.shortcuts import get_object_or_404
 from rest_framework import viewsets
 from rest_framework.permissions import IsAuthenticated
 from rest_framework.response import Response
+from rest_framework.views import APIView
 
 import chat.tasks
 import google_api_lib.tasks
 from answers.models import Answer
+from chat import mirror
 from chat.models import ChatRoom
 from hunts.models import Hunt
 from puzzles.models import Puzzle, PuzzleModelError, is_ancestor
@@ -559,3 +561,52 @@ class PuzzleNotesView(viewsets.ViewSet):
         serializer.is_valid(raise_exception=True)
         serializer.save()
         return Response(PuzzleNotesSerializer(puzzle).data)
+
+
+class PuzzleChatView(APIView):
+    """The puzzle page's chat: GET lists recent messages (fetching the Discord
+    channel's history the first time), POST sends one through Discord."""
+
+    permission_classes = [IsAuthenticated, HuntAccessPermission]
+
+    def _puzzle(self, puzzle_id):
+        return get_object_or_404(
+            Puzzle.objects.select_related("chat_room", "hunt"), pk=puzzle_id
+        )
+
+    def get(self, request, puzzle_id=None):
+        puzzle = self._puzzle(puzzle_id)
+        try:
+            mirror.backfill_history(puzzle)
+        except Exception:
+            # Show what's stored; the next page load tries again.
+            logger.exception("Chat history backfill failed for %s", puzzle_id)
+        room = puzzle.chat_room
+        return Response(
+            {
+                "has_channel": bool(room and room.text_channel_id),
+                "messages": [
+                    mirror.serialize(m) for m in mirror.recent_messages(puzzle)
+                ],
+            }
+        )
+
+    def post(self, request, puzzle_id=None):
+        puzzle = self._puzzle(puzzle_id)
+        content = (request.data.get("content") or "").strip()
+        nonce = str(request.data.get("nonce") or "")[:64]
+        if not content:
+            return Response({"detail": "Message is empty."}, status=400)
+        if len(content) > mirror.MAX_CONTENT_LENGTH:
+            return Response(
+                {"detail": "Discord messages are limited to 2000 characters."},
+                status=400,
+            )
+        room = puzzle.chat_room
+        if room is None or not room.text_channel_id:
+            return Response(
+                {"detail": "This puzzle has no Discord channel."}, status=400
+            )
+        message = mirror.create_outgoing(puzzle, request.user, content, nonce)
+        transaction.on_commit(lambda: chat.tasks.send_chat_message.delay(message.id))
+        return Response(mirror.serialize(message), status=201)

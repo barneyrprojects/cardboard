@@ -339,3 +339,25 @@ def sync_roles(hunt_slug, service_name):
                 role_id=discord_roles_by_name[tag.name]["id"],
             )
             obj.save()
+
+
+# Not rate limited like the channel tasks above: people are waiting for these,
+# and Discord's webhook limit (about 5 per 2s per webhook) is handled in
+# chat.mirror.deliver.
+@shared_task(acks_late=True, priority=TaskPriority.HIGH.value)
+def send_chat_message(message_id):
+    from chat import mirror
+    from chat.models import ChatMessage
+
+    message = (
+        ChatMessage.objects.select_related("puzzle__chat_room")
+        .filter(
+            pk=message_id,
+            source=ChatMessage.Source.CARDBOARD,
+            status=ChatMessage.Status.PENDING,
+        )
+        .first()
+    )
+    if message is None:
+        return
+    mirror.deliver(message)

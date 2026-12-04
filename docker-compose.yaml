@@ -71,6 +71,25 @@ services:
         condition: service_completed_successfully
       redis:
         condition: service_started
+  # The Discord bot: !puzzles commands, chat mirroring and voice occupancy.
+  # Exits straight away (and keeps restarting) if DISCORD_API_TOKEN is unset.
+  bot:
+    build: .
+    command: python manage.py rundiscordbot
+    restart: on-failure
+    volumes:
+      - .:/usr/src/cardboard/:Z
+    environment:
+      - DATABASE_URL=postgres://cardboard_user:cardboard_password@db/cardboard
+      - REDIS_URL=redis://redis:6379
+      - PYTHONUNBUFFERED=1
+    env_file:
+      - ./.env
+    depends_on:
+      migrate:
+        condition: service_completed_successfully
+      redis:
+        condition: service_started
 
 volumes:
   postgres_data:

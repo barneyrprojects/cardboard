@@ -3,6 +3,8 @@ from django.db import models
 from django.dispatch import receiver
 from django_softdelete.models import SoftDeleteModel
 
+from . import crypto
+
 
 def _get_default_service():
     return settings.CHAT_DEFAULT_SERVICE
@@ -54,8 +56,37 @@ class ChatRoom(SoftDeleteModel):
     audio_channel_url = models.URLField(null=True, blank=True)
     audio_channel_id = models.CharField(max_length=255, null=True, blank=True)
 
+    # Webhook in the text channel, used to post Cardboard chat messages under
+    # the sender's name. The token is encrypted (see chat.crypto) and never
+    # leaves the server.
+    webhook_id = models.CharField(max_length=255, null=True, blank=True)
+    webhook_token_encrypted = models.TextField(blank=True, default="")
+
     def __str__(self):
         return self.name
+
+    @property
+    def webhook_token(self):
+        return crypto.decrypt(self.webhook_token_encrypted)
+
+    def set_webhook(self, webhook_id, token):
+        self.webhook_id = webhook_id
+        self.webhook_token_encrypted = crypto.encrypt(token)
+        self.save(update_fields=["webhook_id", "webhook_token_encrypted"])
+
+    def ensure_webhook(self):
+        """Creates the channel's webhook if it has none (or an unreadable one).
+        Returns (webhook_id, token), or (None, None) if that isn't possible."""
+        if not self.text_channel_id:
+            return None, None
+        token = self.webhook_token
+        if self.webhook_id and token:
+            return self.webhook_id, token
+        webhook = self.get_service().create_webhook(self.text_channel_id)
+        if not webhook:
+            return None, None
+        self.set_webhook(webhook["id"], webhook["token"])
+        return webhook["id"], webhook["token"]
 
     def get_service(self):
         return settings.CHAT_SERVICES[self.service].get_instance()
@@ -99,6 +130,12 @@ class ChatRoom(SoftDeleteModel):
                 self.get_guild_id(), self.text_channel_id, is_audio=False
             )
             update_fields.extend(["text_channel_id", "text_channel_url"])
+            if self.text_channel_id:
+                webhook = service.create_webhook(self.text_channel_id)
+                if webhook:
+                    self.webhook_id = webhook["id"]
+                    self.webhook_token_encrypted = crypto.encrypt(webhook["token"])
+                    update_fields.extend(["webhook_id", "webhook_token_encrypted"])
 
         # By default puzzles are text-only and solvers use the hunt's shared
         # VoiceRooms. Code that touches audio channels already skips when
@@ -186,7 +223,17 @@ class ChatRoom(SoftDeleteModel):
             service.delete_text_channel(self.text_channel_id)
             self.text_channel_id = None
             self.text_channel_url = ""
-            update_fields.extend(["text_channel_id", "text_channel_url"])
+            # The webhook went with the channel.
+            self.webhook_id = None
+            self.webhook_token_encrypted = ""
+            update_fields.extend(
+                [
+                    "text_channel_id",
+                    "text_channel_url",
+                    "webhook_id",
+                    "webhook_token_encrypted",
+                ]
+            )
 
         if update_fields:
             self.save(update_fields=update_fields)
@@ -325,6 +372,71 @@ class ChatRole(models.Model):
 
     def __str__(self):
         return self.name
+
+
+class ChatMessage(models.Model):
+    """One message in a puzzle's chat, mirrored between Discord and Cardboard.
+
+    Messages written in Discord arrive through the bot (source DISCORD).
+    Messages written on the puzzle page are stored first (source CARDBOARD,
+    status PENDING), then posted to Discord through the channel's webhook,
+    which fills in discord_message_id.
+    """
+
+    class Source(models.TextChoices):
+        DISCORD = "discord"
+        CARDBOARD = "cardboard"
+
+    class Status(models.TextChoices):
+        PENDING = "pending"
+        SENT = "sent"
+        FAILED = "failed"
+
+    puzzle = models.ForeignKey(
+        "puzzles.Puzzle", on_delete=models.CASCADE, related_name="chat_messages"
+    )
+    source = models.CharField(max_length=16, choices=Source.choices)
+    status = models.CharField(
+        max_length=16, choices=Status.choices, default=Status.SENT
+    )
+    # Unique once known; null while a Cardboard message is still on its way.
+    discord_message_id = models.CharField(
+        max_length=32, unique=True, null=True, blank=True
+    )
+    # Set by the sending tab so it can match its optimistic copy.
+    client_nonce = models.CharField(max_length=64, blank=True, default="")
+
+    author = models.ForeignKey(
+        settings.AUTH_USER_MODEL,
+        null=True,
+        blank=True,
+        on_delete=models.SET_NULL,
+        related_name="chat_messages",
+    )
+    author_discord_id = models.CharField(max_length=32, blank=True, default="")
+    author_name = models.CharField(max_length=100)
+    author_avatar_url = models.URLField(max_length=500, blank=True, default="")
+    author_is_bot = models.BooleanField(default=False)
+
+    content = models.TextField(blank=True, default="")
+    # [{"url", "filename", "content_type", "width", "height"}]
+    attachments = models.JSONField(default=list, blank=True)
+    # Simplified embeds: [{"title", "description", "url", "fields": [...]}]
+    embeds = models.JSONField(default=list, blank=True)
+    # Discord user id -> display name, for rendering <@id> mentions.
+    mentions = models.JSONField(default=dict, blank=True)
+    pinned = models.BooleanField(default=False)
+
+    created_at = models.DateTimeField()
+    edited_at = models.DateTimeField(null=True, blank=True)
+    deleted_at = models.DateTimeField(null=True, blank=True)
+
+    class Meta:
+        ordering = ["created_at", "id"]
+        indexes = [models.Index(fields=["puzzle", "created_at"])]
+
+    def __str__(self):
+        return f"{self.author_name}: {self.content[:40]}"
 
 
 @receiver(models.signals.pre_delete, sender=ChatRoom)

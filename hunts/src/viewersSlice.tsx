@@ -12,6 +12,9 @@ export interface ViewersSlice {
     setSnapshot: (byPuzzle: Record<string, Viewer[]>) => void;
     setPuzzleViewers: (puzzleId: PuzzleId, viewers: Viewer[]) => void;
     setConnected: (connected: boolean) => void;
+    // Discord voice channel id -> names of who's in it (from the bot).
+    voiceOccupancy: Record<string, string[]>;
+    setVoiceOccupancy: (channels: Record<string, string[]>) => void;
   };
 }
 
@@ -31,6 +34,7 @@ export const viewersSlice: StateCreator<
   viewersSlice: {
     byPuzzle: {},
     connected: false,
+    voiceOccupancy: {},
 
     setSnapshot: (byPuzzle) => {
       set((state) => {
@@ -49,6 +53,11 @@ export const viewersSlice: StateCreator<
     setConnected: (connected) => {
       set((state) => {
         state.viewersSlice.connected = connected;
+      });
+    },
+    setVoiceOccupancy: (channels) => {
+      set((state) => {
+        state.viewersSlice.voiceOccupancy = channels;
       });
     },
   },

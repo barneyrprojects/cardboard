@@ -4,12 +4,16 @@ import uuid
 
 from asgiref.sync import async_to_sync
 from channels.routing import URLRouter
+from channels.db import database_sync_to_async
 from channels.testing import WebsocketCommunicator
 from django.contrib.auth.models import AnonymousUser
 from django.test import TransactionTestCase, override_settings
 from guardian.shortcuts import assign_perm
 
 from accounts.models import Puzzler
+from chat import mirror, voice_presence
+from chat.fake_service import FakeChatService
+from chat.models import ChatRoom
 from hunts.models import Hunt
 from puzzles.models import Puzzle
 
@@ -281,5 +285,90 @@ class PresenceThrottleTests(PresenceTestBase):
             for comm in (alice, bob, dashboard):
                 await comm.disconnect()
             await asyncio.sleep(0.4)  # let the last delayed flush finish
+
+        async_to_sync(run)()
+
+
+@override_settings(
+    CHAT_DEFAULT_SERVICE="FAKE",
+    CHAT_SERVICES={"FAKE": FakeChatService},
+)
+class ChatFanOutTests(PresenceTestBase):
+    """Chat changes reach every open page of the puzzle, and only those."""
+
+    def setUp(self):
+        super().setUp()
+        room = ChatRoom.objects.create(name="Watched", service="FAKE")
+        room.text_channel_id = "c-1"
+        room.save()
+        self.puzzle.chat_room = room
+        self.puzzle.save()
+        self.other_puzzle = Puzzle.objects.create(
+            name="Elsewhere", hunt=self.hunt, url="https://live.test/q"
+        )
+
+    def test_discord_message_reaches_open_pages(self):
+        async def run():
+            alice = self.puzzle_socket(self.alice)
+            bob = self.puzzle_socket(self.bob)
+            elsewhere = self.communicator(
+                f"/ws/puzzles/{self.other_puzzle.pk}/", self.alice
+            )
+            for comm in (alice, bob, elsewhere):
+                self.assertTrue((await comm.connect())[0])
+
+            await database_sync_to_async(mirror.record_discord_message)(
+                {
+                    "id": "8000",
+                    "channel_id": "c-1",
+                    "content": "found it",
+                    "timestamp": "2026-12-04T10:00:00+00:00",
+                    "author": {"id": "5", "username": "robin"},
+                }
+            )
+            for comm in (alice, bob):
+                message = await self.next_of_type(comm, "chat")
+                self.assertEqual(message["message"]["content"], "found it")
+                self.assertEqual(message["message"]["author"]["name"], "robin")
+
+            await database_sync_to_async(mirror.record_discord_delete)("8000")
+            message = await self.next_of_type(alice, "chat")
+            self.assertTrue(message["message"]["deleted"])
+
+            # The other puzzle's page heard none of it.
+            while not await elsewhere.receive_nothing(timeout=0.3):
+                self.assertNotEqual(
+                    (await elsewhere.receive_json_from())["type"], "chat"
+                )
+            for comm in (alice, bob, elsewhere):
+                await comm.disconnect()
+
+        async_to_sync(run)()
+
+    def test_voice_occupancy_snapshot_and_updates(self):
+        guild = f"g-{uuid.uuid4().hex[:8]}"  # cached in the real Redis
+        self.hunt.settings.discord_guild_id = guild
+        self.hunt.settings.save()
+
+        async def run():
+            await database_sync_to_async(voice_presence.publish)(
+                guild, {"v-1": ["Robin"]}, notify=False
+            )
+            dashboard = self.hunt_socket(self.alice)
+            self.assertTrue((await dashboard.connect())[0])
+            snapshot = await self.next_of_type(dashboard, "voice_occupancy")
+            self.assertEqual(snapshot["channels"], {"v-1": ["Robin"]})
+
+            page = self.puzzle_socket(self.bob)
+            self.assertTrue((await page.connect())[0])
+            await self.next_of_type(page, "voice_occupancy")
+
+            await database_sync_to_async(voice_presence.publish)(
+                guild, {"v-1": ["Robin", "Sam"], "v-2": []}
+            )
+            for comm in (dashboard, page):
+                update = await self.next_of_type(comm, "voice_occupancy")
+                self.assertEqual(update["channels"], {"v-1": ["Robin", "Sam"]})
+                await comm.disconnect()
 
         async_to_sync(run)()

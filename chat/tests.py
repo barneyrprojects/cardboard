@@ -340,8 +340,13 @@ class TestChatService(TestCase):
                     "delete_audio_channel",
                     "delete_text_channel",
                     "list_category_names",
+                    "create_webhook",
+                    "get_channel_messages",
+                    "get_pinned_messages",
                 ]:
                     func("channel-id")
+                elif f == "execute_webhook":
+                    func("webhook-id", "token", "content", "name")
                 else:
                     func("guild-id", "channel-name-or-id")
 

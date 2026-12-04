@@ -5,6 +5,8 @@ import uuid
 from channels.db import database_sync_to_async
 from channels.generic.websocket import AsyncJsonWebsocketConsumer
 
+from chat import voice_presence
+from chat.mirror import chat_group
 from hunts.models import Hunt
 from puzzles.models import Puzzle
 
@@ -47,7 +49,25 @@ def _hunt_allowed(user, hunt_id):
     return None
 
 
-class PuzzleConsumer(AsyncJsonWebsocketConsumer):
+_voice_snapshot = database_sync_to_async(voice_presence.for_hunt)
+
+
+class VoiceOccupancyMixin:
+    """Sends who's in each Discord voice channel, as the bot reports it."""
+
+    async def send_voice_snapshot(self):
+        await self.send_json(
+            {
+                "type": "voice_occupancy",
+                "channels": await _voice_snapshot(self.hunt_id),
+            }
+        )
+
+    async def voice_occupancy(self, event):
+        await self.send_json({"type": "voice_occupancy", "channels": event["channels"]})
+
+
+class PuzzleConsumer(VoiceOccupancyMixin, AsyncJsonWebsocketConsumer):
     """
     /ws/puzzles/<id>/ — one per open puzzle page. Tracks this tab's presence
     (heartbeats carry active/idle) and relays viewer changes for the puzzle.
@@ -75,6 +95,7 @@ class PuzzleConsumer(AsyncJsonWebsocketConsumer):
         self.groups_joined = [
             presence.puzzle_group(self.puzzle_id),
             chat_group(self.puzzle_id),
+            voice_presence.voice_group(self.hunt_id),
         ]
         for group in self.groups_joined:
             await self.channel_layer.group_add(group, self.channel_name)
@@ -90,6 +111,7 @@ class PuzzleConsumer(AsyncJsonWebsocketConsumer):
                 "viewers": await presence.viewers(self.puzzle_id),
             }
         )
+        await self.send_voice_snapshot()
 
     async def receive_json(self, content, **kwargs):
         if content.get("type") == "heartbeat" and self.conn_id:
@@ -124,12 +146,11 @@ class PuzzleConsumer(AsyncJsonWebsocketConsumer):
             }
         )
 
+    async def chat_message(self, event):
+        await self.send_json({"type": "chat", "message": event["message"]})
 
-def chat_group(puzzle_id):
-    return f"puzzle-chat.{puzzle_id}"
 
-
-class HuntConsumer(AsyncJsonWebsocketConsumer):
+class HuntConsumer(VoiceOccupancyMixin, AsyncJsonWebsocketConsumer):
     """
     /ws/hunts/<id>/ — one per open dashboard. Sends a snapshot of viewers on
     every puzzle, then each change as it happens.
@@ -148,9 +169,12 @@ class HuntConsumer(AsyncJsonWebsocketConsumer):
             await self.close(code=close_code)
             return
 
-        await self.channel_layer.group_add(
-            presence.hunt_group(self.hunt_id), self.channel_name
-        )
+        self.groups_joined = [
+            presence.hunt_group(self.hunt_id),
+            voice_presence.voice_group(self.hunt_id),
+        ]
+        for group in self.groups_joined:
+            await self.channel_layer.group_add(group, self.channel_name)
         await self.accept()
         snapshot = await presence.hunt_viewers(self.hunt_id)
         await self.send_json(
@@ -159,6 +183,7 @@ class HuntConsumer(AsyncJsonWebsocketConsumer):
                 "puzzles": {str(k): v for k, v in snapshot.items()},
             }
         )
+        await self.send_voice_snapshot()
         self.sweeper = asyncio.ensure_future(self._sweep_forever())
 
     async def _sweep_forever(self):
@@ -176,9 +201,8 @@ class HuntConsumer(AsyncJsonWebsocketConsumer):
     async def disconnect(self, code):
         if self.sweeper:
             self.sweeper.cancel()
-            await self.channel_layer.group_discard(
-                presence.hunt_group(self.hunt_id), self.channel_name
-            )
+            for group in self.groups_joined:
+                await self.channel_layer.group_discard(group, self.channel_name)
 
     async def viewers_update(self, event):
         await self.send_json(

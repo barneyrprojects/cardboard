@@ -219,6 +219,10 @@ DISCORD_API_TOKEN = os.environ.get("DISCORD_API_TOKEN", None)
 # TODO(akirabaruah): This is a hack. Find a better way to set the bot's hunt.
 BOT_ACTIVE_HUNT = os.environ.get("BOT_ACTIVE_HUNT", None)
 
+# Where this site is served, for links the bot posts in Discord, e.g.
+# https://cardboard.example.com (no trailing slash).
+SITE_URL = os.environ.get("SITE_URL", "http://localhost:8000").rstrip("/")
+
 # Google Drive API
 GOOGLE_DRIVE_HUNT_FOLDER_ID = os.environ.get("GOOGLE_DRIVE_HUNT_FOLDER_ID", None)
 GOOGLE_SHEETS_TEMPLATE_FILE_ID = os.environ.get("GOOGLE_SHEETS_TEMPLATE_FILE_ID", None)
@@ -262,6 +266,8 @@ try:
     SOCIAL_AUTH_GOOGLE_OAUTH2_SECRET = os.environ["SOCIAL_AUTH_GOOGLE_OAUTH2_SECRET"]
     # store google UID, so it can be used in lookups for sheet activity.
     SOCIAL_AUTH_GOOGLE_OAUTH2_USE_UNIQUE_USER_ID = True
+    # Keep the profile picture, used as the avatar for chat sent from Cardboard.
+    SOCIAL_AUTH_GOOGLE_OAUTH2_EXTRA_DATA = [("picture", "picture")]
 except KeyError as e:
     SOCIAL_AUTH_GOOGLE_OAUTH2_KEY = None
     SOCIAL_AUTH_GOOGLE_OAUTH2_SECRET = None

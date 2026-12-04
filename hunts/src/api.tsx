@@ -24,6 +24,21 @@ function handleErrors(response: Response) {
   return response.json();
 }
 
+function getPuzzleChat(puzzleId: PuzzleId) {
+  return fetch(`${API_PREFIX}/puzzles/${puzzleId}/chat`).then(handleErrors);
+}
+
+function sendPuzzleChat(puzzleId: PuzzleId, content: string, nonce: string) {
+  return fetch(`${API_PREFIX}/puzzles/${puzzleId}/chat`, {
+    method: "POST",
+    headers: {
+      "X-CSRFToken": Cookies.get("csrftoken")!,
+      "Content-Type": "application/json",
+    },
+    body: JSON.stringify({ content, nonce }),
+  }).then(handleErrors);
+}
+
 function getPuzzles(huntId: HuntId) {
   const puzzlesApiUrl = `${API_PREFIX}/hunts/${huntId}/puzzles`;
   return fetch(puzzlesApiUrl).then(handleErrors);
@@ -163,6 +178,8 @@ function addPuzzleTag(
 export default {
   getHunt,
   getPuzzles,
+  getPuzzleChat,
+  sendPuzzleChat,
   addPuzzle,
   deletePuzzle,
   updatePuzzle,
