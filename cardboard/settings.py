@@ -191,7 +191,16 @@ REST_FRAMEWORK = {
 import dj_database_url
 
 DATABASES = {}
-DATABASES["default"] = dj_database_url.config(conn_max_age=600, ssl_require=False)
+# The web dyno runs under ASGI (uvicorn), where Django serves each sync view in a
+# fresh thread. Persistent connections (CONN_MAX_AGE > 0) are kept per thread,
+# so they pile up until Heroku Postgres refuses new ones ("too many
+# connections"), which surfaces as intermittent 500s. Django's docs recommend
+# CONN_MAX_AGE = 0 under ASGI; Celery and the bot can still set it via env.
+DATABASES["default"] = dj_database_url.config(
+    conn_max_age=int(os.environ.get("DB_CONN_MAX_AGE", "0")),
+    conn_health_checks=True,
+    ssl_require=False,
+)
 DATABASES["default"]["TEST"] = {"NAME": "test_cardboard"}
 
 # Keeps tests from reaching Google, Discord, or the real Celery queue.
