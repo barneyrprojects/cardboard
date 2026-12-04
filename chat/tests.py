@@ -1,4 +1,6 @@
-from django.test import TestCase, override_settings
+from unittest.mock import patch
+
+from django.test import TestCase, TransactionTestCase, override_settings
 
 import chat.tasks
 from hunts.models import Hunt
@@ -336,7 +338,124 @@ class TestChatService(TestCase):
                     "delete_channel",
                     "delete_audio_channel",
                     "delete_text_channel",
+                    "list_category_names",
                 ]:
                     func("channel-id")
                 else:
                     func("guild-id", "channel-name-or-id")
+
+
+LOCMEM_CACHE = {"default": {"BACKEND": "django.core.cache.backends.locmem.LocMemCache"}}
+
+
+@override_settings(
+    CHAT_DEFAULT_SERVICE="FAKE",
+    CHAT_SERVICES={"FAKE": FakeChatService},
+    CACHES=LOCMEM_CACHE,
+)
+class TestVoiceRoomSyncStatus(TestCase):
+    def setUp(self):
+        from chat import voice_sync_status
+
+        self.status = voice_sync_status
+        self.hunt = Hunt.objects.create(name="status hunt", url="s.com")
+        self.hunt.settings.discord_guild_id = "guild"
+        self.hunt.settings.discord_voice_rooms_category = "Voice Rooms"
+        self.hunt.settings.save()
+        self.fake_service = _fresh_fake_service()
+
+    def test_success_is_reported(self):
+        self.fake_service.voice_channels_by_category["voice rooms"] = [
+            {"id": "v1", "name": "Room A", "position": 1},
+        ]
+        chat.tasks.sync_voice_rooms(self.hunt.id, "FAKE")
+        status = self.status.get_status(self.hunt.id)
+        self.assertEqual(status["state"], self.status.OK)
+        self.assertIn("Found 1 voice channel", status["message"])
+
+    def test_no_matching_category_keeps_rooms_and_lists_categories(self):
+        VoiceRoom.objects.create(
+            hunt=self.hunt, service="FAKE", name="Kept", channel_id="old"
+        )
+        self.fake_service.voice_channels_by_category["general voice"] = [
+            {"id": "v9", "name": "Somewhere", "position": 0},
+        ]
+        chat.tasks.sync_voice_rooms(self.hunt.id, "FAKE")
+        self.assertEqual(
+            list(VoiceRoom.objects.values_list("name", flat=True)), ["Kept"]
+        )
+        status = self.status.get_status(self.hunt.id)
+        self.assertEqual(status["state"], self.status.ERROR)
+        self.assertIn('"Voice Rooms"', status["message"])
+        self.assertIn('"general voice"', status["message"])
+
+    def test_unreachable_discord_is_reported(self):
+        with patch.object(FakeChatService, "list_voice_channels", return_value=None):
+            chat.tasks.sync_voice_rooms(self.hunt.id, "FAKE")
+        status = self.status.get_status(self.hunt.id)
+        self.assertEqual(status["state"], self.status.ERROR)
+        self.assertIn("bot has been added", status["message"])
+
+    def test_missing_guild_is_reported(self):
+        self.hunt.settings.discord_guild_id = ""
+        self.hunt.settings.save()
+        chat.tasks.sync_voice_rooms(self.hunt.id, "FAKE")
+        self.assertEqual(
+            self.status.get_status(self.hunt.id)["state"], self.status.ERROR
+        )
+
+
+@override_settings(
+    CHAT_DEFAULT_SERVICE="FAKE",
+    CHAT_SERVICES={"FAKE": FakeChatService},
+    CACHES=LOCMEM_CACHE,
+)
+class TestConcurrentVoiceRoomSync(TransactionTestCase):
+    """Several queued "Sync" clicks run at once in Celery's worker pool."""
+
+    def test_parallel_syncs_do_not_collide(self):
+        import threading
+
+        from django.db import connection
+
+        hunt = Hunt.objects.create(name="race hunt", url="r.com")
+        hunt.settings.discord_guild_id = "guild"
+        hunt.settings.save()
+        fake = _fresh_fake_service()
+        fake.voice_channels_by_category["voice rooms"] = [
+            {"id": "v1", "name": "Room A", "position": 1},
+            {"id": "v2", "name": "Room B", "position": 2},
+        ]
+
+        # Both syncs fetch the channel list, then wait for each other, so
+        # they reach the database writes together.
+        barrier = threading.Barrier(2, timeout=10)
+        real_list = FakeChatService.list_voice_channels
+
+        def list_then_wait(service, guild_id, category):
+            result = real_list(service, guild_id, category)
+            barrier.wait()
+            return result
+
+        errors = []
+
+        def run_sync():
+            try:
+                chat.tasks.sync_voice_rooms(hunt.id, "FAKE")
+            except Exception as e:  # pragma: no cover - reported below
+                errors.append(e)
+            finally:
+                connection.close()
+
+        with patch.object(FakeChatService, "list_voice_channels", list_then_wait):
+            threads = [threading.Thread(target=run_sync) for _ in range(2)]
+            for t in threads:
+                t.start()
+            for t in threads:
+                t.join(timeout=20)
+
+        self.assertEqual(errors, [])
+        self.assertEqual(
+            sorted(VoiceRoom.objects.filter(hunt=hunt).values_list("name", flat=True)),
+            ["Room A", "Room B"],
+        )

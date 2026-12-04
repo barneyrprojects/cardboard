@@ -75,3 +75,6 @@ class FakeChatService(ChatService):
 
     def list_voice_channels(self, guild_id, category_name):
         return list(self.voice_channels_by_category.get(category_name.lower(), []))
+
+    def list_category_names(self, guild_id):
+        return sorted(self.voice_channels_by_category)

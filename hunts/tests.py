@@ -371,3 +371,35 @@ class TestVoiceRoomSettings(TestCase):
         with override_settings(CHAT_DEFAULT_SERVICE="DISCORD"):
             self.client.post(self.sync_url)
         mock_sync.assert_not_called()
+
+    @patch("chat.tasks.sync_voice_rooms.delay")
+    def test_edit_page_reports_sync_status(self, mock_sync):
+        from datetime import timedelta
+        from unittest.mock import patch as patch_now
+
+        from django.utils import timezone
+
+        from chat import voice_sync_status
+
+        self._make_admin()
+        self.hunt.settings.discord_guild_id = "guild"
+        self.hunt.settings.save()
+        edit_url = f"/hunts/{self.hunt.slug}/edit"
+        locmem = {
+            "default": {"BACKEND": "django.core.cache.backends.locmem.LocMemCache"}
+        }
+        with override_settings(CHAT_DEFAULT_SERVICE="DISCORD", CACHES=locmem):
+            self.client.post(self.sync_url)
+            self.assertContains(self.client.get(edit_url), "Sync in progress")
+
+            # Nobody picked it up: say so instead of looking like success.
+            later = timezone.now() + timedelta(minutes=2)
+            with patch_now("chat.voice_sync_status.timezone.now", return_value=later):
+                self.assertContains(
+                    self.client.get(edit_url), "Is the Celery worker running?"
+                )
+
+            voice_sync_status.set_status(
+                self.hunt.id, voice_sync_status.ERROR, "Bot isn't in that server."
+            )
+            self.assertContains(self.client.get(edit_url), "Bot isn&#x27;t in that")

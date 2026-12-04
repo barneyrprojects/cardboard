@@ -78,3 +78,8 @@ class ChatService:
         category called category_name (case-insensitive), or None if the
         service couldn't be reached."""
         raise NotImplementedError
+
+    def list_category_names(self, guild_id):
+        """Names of all channel categories in the guild, or None if the service
+        couldn't be reached. Used to suggest a name when none matches."""
+        raise NotImplementedError
