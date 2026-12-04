@@ -141,5 +141,16 @@
   "chat-pinned-count_one": "{{count}} mensaje fijado",
   "chat-pinned-count_other": "{{count}} mensajes fijados",
   "chat-new-messages": "Mensajes nuevos",
-  "voice-room-occupants": "En esta sala: {{names}}"
+  "voice-room-occupants": "En esta sala: {{names}}",
+  "announcements": "Anuncios",
+  "announcements-unread_one": "{{count}} anuncio sin leer",
+  "announcements-unread_other": "{{count}} anuncios sin leer",
+  "announcements-none": "Aún no hay anuncios. Lo que se publique en el canal de anuncios del equipo en Discord aparecerá aquí.",
+  "announcements-new": "Nuevo anuncio",
+  "announcements-new-count_one": "{{count}} anuncio nuevo",
+  "announcements-new-count_other": "{{count}} anuncios nuevos",
+  "announcements-got-it": "Entendido",
+  "puzzle-pane-collapse": "Ocultar panel lateral",
+  "puzzle-pane-expand": "Mostrar panel lateral (chat, voz, espectadores)",
+  "announcements-not-configured": "Todavía no hay un canal de anuncios configurado. Un administrador puede añadir el ID del canal de Discord en Ajustes de la cacería → Team announcements channel ID."
 }

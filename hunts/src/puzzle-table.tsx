@@ -180,6 +180,14 @@ function priorityAccent(priority: Puzzle["priority"]) {
   return info.value === DEFAULT_PRIORITY ? "transparent" : info.color;
 }
 
+// Same small triangle as the dropdown toggles (see .cb-sort-caret).
+const SortCaret = ({ up }: { up: boolean }) => (
+  <span
+    className={`cb-sort-caret${up ? " cb-sort-caret-up" : ""}`}
+    aria-hidden="true"
+  />
+);
+
 const PuzzleTableRowCells = React.memo(
   ({ row, color }: { row: PuzzleRow; color: string; language: string }) => (
     <>
@@ -197,9 +205,6 @@ const PuzzleTableRowCells = React.memo(
         style={{ borderLeftColor: priorityAccent(row.original.priority) }}
       >
         <PriorityCell row={row} />
-      </td>
-      <td>
-        <LinkCell row={row} />
       </td>
       <td>
         <TagCell row={row} />
@@ -221,6 +226,9 @@ const PuzzleTableRowCells = React.memo(
       </td>
       <td>
         <StatusCell row={row} value={row.original.status} />
+      </td>
+      <td>
+        <LinkCell row={row} />
       </td>
       <td>
         <CreationCell value={row.original.created_on} />
@@ -394,7 +402,7 @@ export const PuzzleTable = React.memo(
             <th className="table-side-colorbar"></th>
             <th className="col-2">{t("table-puzzle-name")}</th>
             <th
-              className="cb-sortable-header text-nowrap"
+              className="cb-sortable-header cb-priority-col text-nowrap"
               role="button"
               title={t("priority-sort-toggle")}
               aria-sort={
@@ -406,10 +414,11 @@ export const PuzzleTable = React.memo(
               }
               onClick={togglePrioritySort}
             >
-              {t("table-puzzle-priority")}{" "}
-              {sortBy === "priority" ? (priorityDescending ? "▼" : "▲") : ""}
+              {t("table-puzzle-priority")}
+              {sortBy === "priority" ? (
+                <SortCaret up={!priorityDescending} />
+              ) : null}
             </th>
-            <th className="col-1">{t("table-puzzle-links")}</th>
             <th className="col-2">{t("table-puzzle-tags")}</th>
             <th className="col-2">{t("table-puzzle-notes")}</th>
             <th></th>
@@ -420,11 +429,12 @@ export const PuzzleTable = React.memo(
               aria-sort={sortBy === "viewers" ? "descending" : "none"}
               onClick={toggleViewersSort}
             >
-              👁 {sortBy === "viewers" ? "▼" : ""}
+              👁{sortBy === "viewers" ? <SortCaret up={false} /> : null}
             </th>
             <th>{hasVoiceRooms ? t("table-puzzle-voice") : ""}</th>
             <th className="col-2">{t("table-puzzle-answer")}</th>
             <th className="col-1">{t("table-puzzle-status")}</th>
+            <th className="col-1">{t("table-puzzle-links")}</th>
             <th className="col-1">{t("table-puzzle-created")}</th>
           </tr>
         </thead>

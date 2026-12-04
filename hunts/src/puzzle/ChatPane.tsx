@@ -51,7 +51,7 @@ function MessageAvatar({ message }: { message: ChatMessage }) {
   );
 }
 
-function Attachment({ attachment }: { attachment: ChatAttachment }) {
+export function Attachment({ attachment }: { attachment: ChatAttachment }) {
   const isImage =
     attachment.content_type.startsWith("image/") ||
     /\.(png|jpe?g|gif|webp)$/i.test(attachment.filename);
@@ -86,7 +86,7 @@ function Attachment({ attachment }: { attachment: ChatAttachment }) {
   );
 }
 
-function Embed({
+export function Embed({
   embed,
   mentions,
 }: {

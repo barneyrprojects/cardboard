@@ -7,6 +7,11 @@ import api from "../api";
 import AnswerCell from "../AnswerCell";
 import { createDiscordLink } from "../LinkCell";
 import { ModalHost } from "../ModalHost";
+import { SiteHeader } from "../SiteHeader";
+import {
+  IconLayoutSidebarLeftCollapse,
+  IconLayoutSidebarLeftExpand,
+} from "@tabler/icons";
 import PriorityCell from "../PriorityCell";
 import StatusCell from "../StatusCell";
 import TagCell from "../TagCell";
@@ -23,6 +28,28 @@ import { usePuzzleSocket } from "./usePuzzleSocket";
 import { useSplitter } from "./useSplitter";
 
 type Chat = ReturnType<typeof useChat>;
+
+const COLLAPSED_KEY = "cardboard-puzzle-pane-collapsed";
+
+// Whether the side pane (voice, viewers, chat) is folded away; remembered.
+function usePaneCollapsed(): [boolean, (collapsed: boolean) => void] {
+  const [collapsed, setCollapsedState] = React.useState(() => {
+    try {
+      return window.localStorage.getItem(COLLAPSED_KEY) === "1";
+    } catch {
+      return false;
+    }
+  });
+  const setCollapsed = (value: boolean) => {
+    setCollapsedState(value);
+    try {
+      window.localStorage.setItem(COLLAPSED_KEY, value ? "1" : "0");
+    } catch {
+      // Not remembered in private mode; fine.
+    }
+  };
+  return [collapsed, setCollapsed];
+}
 
 // The dashboard cells take a table row; give them a one-puzzle row.
 const rowFor = (puzzle: Puzzle): PuzzleRow => ({
@@ -83,7 +110,15 @@ function ViewerList({ puzzle }: { puzzle: Puzzle }) {
   );
 }
 
-function LeftPane({ puzzle, chat }: { puzzle: Puzzle; chat: Chat }) {
+function LeftPane({
+  puzzle,
+  chat,
+  onCollapse,
+}: {
+  puzzle: Puzzle;
+  chat: Chat;
+  onCollapse: () => void;
+}) {
   const { t } = useTranslation();
   const hunt = useStore((store) => store.huntSlice.hunt);
   const chatVersion = useStore((store) => store.chatSlice.version);
@@ -92,16 +127,22 @@ function LeftPane({ puzzle, chat }: { puzzle: Puzzle; chat: Chat }) {
   return (
     <div className="cb-puzzle-left">
       <div className="cb-puzzle-left-top">
-        <a href="/" className="d-flex align-items-center">
-          <img width="22" src={`/static/${window.FAVICON}`} alt="" />
-        </a>
         <a
           className="cb-back-link text-truncate"
           href={`/hunts/${hunt.slug}/`}
           title={t("puzzle-back-to-hunt")}
         >
-          ← {hunt.name ?? t("puzzle-back-to-hunt")}
+          ← {t("puzzle-back-to-hunt")}
         </a>
+        <button
+          type="button"
+          className="btn btn-sm cb-pane-toggle ms-auto"
+          onClick={onCollapse}
+          title={t("puzzle-pane-collapse")}
+          aria-label={t("puzzle-pane-collapse")}
+        >
+          <IconLayoutSidebarLeftCollapse size={20} />
+        </button>
       </div>
 
       <PaneSection title={t("table-puzzle-voice")}>
@@ -188,6 +229,7 @@ export const PuzzlePage = ({ config }: { config: PuzzlePageConfig }) => {
 
   const containerRef = React.useRef<HTMLDivElement>(null);
   const { leftWidth, dragging, dividerProps } = useSplitter(containerRef);
+  const [collapsed, setCollapsed] = usePaneCollapsed();
 
   React.useEffect(() => {
     api.getHunt(config.huntId).then((response) => {
@@ -198,7 +240,7 @@ export const PuzzlePage = ({ config }: { config: PuzzlePageConfig }) => {
 
   useInterval(fetchAllPuzzles, 10 * 1000);
   // Presence, chat and voice occupancy for this puzzle, over one websocket.
-  const chat = useChat(config.puzzleId, { name: window.LOGGED_IN_USER });
+  const chat = useChat(config.puzzleId, { name: window.LOGGED_IN_NAME });
   const { connected } = usePuzzleSocket(
     config.puzzleId,
     chat.handleSocketMessage
@@ -233,55 +275,89 @@ export const PuzzlePage = ({ config }: { config: PuzzlePageConfig }) => {
 
   if (!puzzle) {
     return (
-      <div className="cb-puzzle-page-status">
-        {loaded ? (
-          <>
-            <p>{t("puzzle-not-found")}</p>
-            <a href={`/hunts/${config.huntSlug}/`}>
-              {t("puzzle-back-to-hunt")}
-            </a>
-          </>
-        ) : (
-          <Spinner animation="border" role="status" />
-        )}
-      </div>
+      <>
+        <SiteHeader huntId={config.huntId} variant="puzzle" />
+        <div className="cb-puzzle-page-status">
+          {loaded ? (
+            <>
+              <p>{t("puzzle-not-found")}</p>
+              <a href={`/hunts/${config.huntSlug}/`}>
+                {t("puzzle-back-to-hunt")}
+              </a>
+            </>
+          ) : (
+            <Spinner animation="border" role="status" />
+          )}
+        </div>
+      </>
     );
   }
 
   return (
-    <div
-      ref={containerRef}
-      className={`cb-puzzle-page${dragging ? " cb-dragging" : ""}`}
-    >
-      <div className="cb-puzzle-left-wrap" style={{ width: leftWidth }}>
-        <LeftPane puzzle={puzzle} chat={chat} />
-      </div>
+    <>
+      <SiteHeader huntId={config.huntId} variant="puzzle" />
       <div
-        className="cb-splitter"
-        aria-label={t("puzzle-resize-panes")}
-        title={t("puzzle-resize-panes")}
-        {...dividerProps}
-      />
-      <div className="cb-puzzle-right">
-        <PuzzleHeader puzzle={puzzle} sheetUrl={config.sheetUrl} />
-        <Alert
-          dismissible
-          variant={alert.variant}
-          show={alert.show}
-          onClose={() => alert.hideAlert()}
-          className="m-2"
-        >
-          {alert.text}
-        </Alert>
-        <SheetPane
-          puzzleName={puzzle.name}
-          sheetUrl={config.sheetUrl}
-          sheetEmbedUrl={config.sheetEmbedUrl}
-          hasSheetNow={puzzle.has_sheet}
-          coverForDrag={dragging}
-        />
+        ref={containerRef}
+        className={`cb-puzzle-page${dragging ? " cb-dragging" : ""}`}
+      >
+        {collapsed ? (
+          <div className="cb-puzzle-rail">
+            <button
+              type="button"
+              className="btn btn-sm cb-pane-toggle"
+              onClick={() => setCollapsed(false)}
+              title={t("puzzle-pane-expand")}
+              aria-label={t("puzzle-pane-expand")}
+            >
+              <IconLayoutSidebarLeftExpand size={20} />
+            </button>
+            <button
+              type="button"
+              className="cb-puzzle-rail-label"
+              onClick={() => setCollapsed(false)}
+              title={t("puzzle-pane-expand")}
+            >
+              💬 {t("puzzle-chat")}
+            </button>
+          </div>
+        ) : (
+          <>
+            <div className="cb-puzzle-left-wrap" style={{ width: leftWidth }}>
+              <LeftPane
+                puzzle={puzzle}
+                chat={chat}
+                onCollapse={() => setCollapsed(true)}
+              />
+            </div>
+            <div
+              className="cb-splitter"
+              aria-label={t("puzzle-resize-panes")}
+              title={t("puzzle-resize-panes")}
+              {...dividerProps}
+            />
+          </>
+        )}
+        <div className="cb-puzzle-right">
+          <PuzzleHeader puzzle={puzzle} sheetUrl={config.sheetUrl} />
+          <Alert
+            dismissible
+            variant={alert.variant}
+            show={alert.show}
+            onClose={() => alert.hideAlert()}
+            className="m-2"
+          >
+            {alert.text}
+          </Alert>
+          <SheetPane
+            puzzleName={puzzle.name}
+            sheetUrl={config.sheetUrl}
+            sheetEmbedUrl={config.sheetEmbedUrl}
+            hasSheetNow={puzzle.has_sheet}
+            coverForDrag={dragging}
+          />
+        </div>
+        <ModalHost />
       </div>
-      <ModalHost />
-    </div>
+    </>
   );
 };

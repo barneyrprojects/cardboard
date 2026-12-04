@@ -20,8 +20,6 @@ export default function PriorityCell({ row }: { row: PuzzleRow }) {
   const showAlert = useStore((store) => store.alertSlice.showAlert);
 
   const current = priorityInfo(row.original.priority);
-  // Medium is the default, so it's shown quietly; the others stand out.
-  const isDefault = current.value === DEFAULT_PRIORITY;
 
   return (
     <Dropdown
@@ -42,11 +40,7 @@ export default function PriorityCell({ row }: { row: PuzzleRow }) {
       >
         <Badge
           bg=""
-          style={
-            isDefault
-              ? { border: `1px solid ${current.color}`, color: current.color }
-              : { backgroundColor: current.color, color: "#ffffff" }
-          }
+          style={{ backgroundColor: current.color, color: current.textColor }}
         >
           {t(current.labelKey)}
         </Badge>

@@ -3,7 +3,7 @@ import Cookies from "js-cookie";
 import Button from "react-bootstrap/Button";
 import OverlayTrigger from "react-bootstrap/OverlayTrigger";
 import Tooltip from "react-bootstrap/Tooltip";
-import Drawer from "react-modern-drawer";
+import Dropdown from "react-bootstrap/Dropdown";
 import { useTranslation } from "react-i18next";
 import { DarkModeToggle } from "./DarkModeToggle";
 import { ChatVersionSelector } from "./chatSelector";
@@ -11,8 +11,8 @@ import { LanguageSelector } from "./LanguageSelector";
 import GlobalFilter from "./GlobalFilter";
 import { SolvedStateFilter } from "./solveStateFilter";
 import { VoiceRoomFilterDropdown } from "./VoiceRoomCell";
-import { IconMenu2, IconPlus } from "@tabler/icons";
-import "react-modern-drawer/dist/index.css";
+import { IconPlus, IconUser } from "@tabler/icons";
+import { AnnouncementsBell } from "./Announcements";
 import { useStore } from "./store";
 import type { HuntId } from "./types";
 
@@ -57,8 +57,74 @@ const ChartBarIcon = () => (
   </svg>
 );
 
-export const SiteHeader = ({ huntId }: { huntId?: HuntId }) => {
-  const [isOpen, setIsOpen] = React.useState(false);
+// The signed-in account: name, person icon and a caret, opening what used to
+// be the side drawer (settings, links, preferences, logout).
+function AccountMenu() {
+  const { t } = useTranslation();
+  const hunt = useStore((state) => state.huntSlice.hunt);
+  const name = window.LOGGED_IN_NAME || window.LOGGED_IN_USER;
+
+  return (
+    <Dropdown align="end" autoClose="outside">
+      <Dropdown.Toggle
+        as="button"
+        className="btn btn-sm d-inline-flex align-items-center gap-1 cb-account-toggle"
+        id="account-menu"
+        title={t("logged-in-as", { user: window.LOGGED_IN_USER })}
+      >
+        <IconUser size={20} />
+        <span className="cb-account-name text-truncate">{name}</span>
+      </Dropdown.Toggle>
+      <Dropdown.Menu className="cb-account-menu">
+        <Dropdown.ItemText className="small text-body-secondary">
+          {t("logged-in-as", { user: window.LOGGED_IN_USER })}
+        </Dropdown.ItemText>
+        <Dropdown.Divider />
+        {hunt.is_admin && hunt.slug ? (
+          <Dropdown.Item href={`/hunts/${hunt.slug}/edit`}>
+            {t("hunt-settings")}
+          </Dropdown.Item>
+        ) : null}
+        <Dropdown.Item href="/hunts">{t("back-to-index")}</Dropdown.Item>
+        <Dropdown.Item href="/tools">{t("tools-and-references")}</Dropdown.Item>
+        <Dropdown.Divider />
+        <div className="cb-account-section">
+          <div className="cb-account-section-title">{t("language")}</div>
+          <LanguageSelector />
+        </div>
+        <div className="cb-account-section">
+          <div className="cb-account-section-title">{t("chat-settings")}</div>
+          <ChatVersionSelector />
+        </div>
+        <div className="cb-account-section">
+          <div className="cb-account-section-title">{t("appearance")}</div>
+          <DarkModeToggle />
+        </div>
+        <Dropdown.Divider />
+        <form method="post" action="/accounts/logout/" className="m-0">
+          <input
+            type="hidden"
+            name="csrfmiddlewaretoken"
+            value={Cookies.get("csrftoken") ?? ""}
+          />
+          <button type="submit" className="dropdown-item">
+            {t("logout")}
+          </button>
+        </form>
+      </Dropdown.Menu>
+    </Dropdown>
+  );
+}
+
+// The fixed header shared by the hunt dashboard and puzzle pages. The table
+// filters only make sense on the dashboard, so the puzzle page leaves them out.
+export const SiteHeader = ({
+  huntId,
+  variant = "dashboard",
+}: {
+  huntId?: HuntId;
+  variant?: "dashboard" | "puzzle";
+}) => {
   const [headerHeight, setHeaderHeight] = React.useState(44);
   const navRef = React.useRef<HTMLElement>(null);
   const hunt = useStore((state) => state.huntSlice.hunt);
@@ -68,7 +134,14 @@ export const SiteHeader = ({ huntId }: { huntId?: HuntId }) => {
   React.useLayoutEffect(() => {
     const nav = navRef.current;
     if (!nav) return;
-    const updateHeight = () => setHeaderHeight(nav.offsetHeight);
+    const updateHeight = () => {
+      setHeaderHeight(nav.offsetHeight);
+      // The puzzle page sizes itself to the space below the header.
+      document.documentElement.style.setProperty(
+        "--cb-header-height",
+        `${nav.offsetHeight}px`
+      );
+    };
     updateHeight();
     if (typeof ResizeObserver !== "undefined") {
       const observer = new ResizeObserver(updateHeight);
@@ -79,26 +152,25 @@ export const SiteHeader = ({ huntId }: { huntId?: HuntId }) => {
     return () => window.removeEventListener("resize", updateHeight);
   }, []);
 
-  const toggleDrawer = () => {
-    setIsOpen((prevState) => !prevState);
-  };
+  const huntPath = hunt.slug ? `/hunts/${hunt.slug}` : null;
 
-  const driveRedirect = hunt.has_drive ? (
-    <OverlayTrigger
-      placement="bottom"
-      overlay={
-        <Tooltip id="tooltip-gdrive">{t("google-drive-folder")}</Tooltip>
-      }
-    >
-      <a
-        className="btn btn-sm"
-        href="drive"
-        aria-label={t("google-drive-folder")}
+  const driveRedirect =
+    hunt.has_drive && huntPath ? (
+      <OverlayTrigger
+        placement="bottom"
+        overlay={
+          <Tooltip id="tooltip-gdrive">{t("google-drive-folder")}</Tooltip>
+        }
       >
-        <GoogleDriveIcon />
-      </a>
-    </OverlayTrigger>
-  ) : null;
+        <a
+          className="btn btn-sm"
+          href={`${huntPath}/drive`}
+          aria-label={t("google-drive-folder")}
+        >
+          <GoogleDriveIcon />
+        </a>
+      </OverlayTrigger>
+    ) : null;
 
   return (
     <>
@@ -122,28 +194,28 @@ export const SiteHeader = ({ huntId }: { huntId?: HuntId }) => {
               {window.APP_SHORT_TITLE}
             </a>
             {hunt.name && (
-              <span
-                className="d-inline-flex align-items-center text-body-secondary ms-2"
-                style={{ fontSize: "0.82rem", opacity: 0.78 }}
+              <a
+                className="cb-header-hunt text-body-secondary ms-3"
+                href={huntPath ? `${huntPath}/` : "#"}
+                title={t("puzzle-back-to-hunt")}
               >
-                <span>/</span>
-                <span className="ms-2" style={{ paddingTop: "2px" }}>
-                  {hunt.name}
-                </span>
-              </span>
+                {hunt.name}
+              </a>
             )}
           </div>
 
           <div className="d-flex align-items-center justify-content-between flex-grow-1 flex-wrap gap-2">
-            <div className="d-flex align-items-center gap-2 flex-wrap">
-              <GlobalFilter />
-              <div className="d-flex align-items-center text-nowrap">
-                <SolvedStateFilter />
+            {variant === "dashboard" ? (
+              <div className="d-flex align-items-center gap-2 flex-wrap">
+                <GlobalFilter />
+                <div className="d-flex align-items-center text-nowrap">
+                  <SolvedStateFilter />
+                </div>
+                <div className="d-flex align-items-center text-nowrap">
+                  <VoiceRoomFilterDropdown />
+                </div>
               </div>
-              <div className="d-flex align-items-center text-nowrap">
-                <VoiceRoomFilterDropdown />
-              </div>
-            </div>
+            ) : null}
 
             <div className="d-flex align-items-center flex-nowrap ms-auto">
               <Button
@@ -165,120 +237,33 @@ export const SiteHeader = ({ huntId }: { huntId?: HuntId }) => {
               </Button>
 
               <div className="d-flex fw-bold text-center align-items-center flex-nowrap">
-                <div className="text-nowrap">
-                  <OverlayTrigger
-                    placement="bottom"
-                    overlay={<Tooltip id="tooltip-stats">{t("stats")}</Tooltip>}
-                  >
-                    <a
-                      className="btn btn-sm"
-                      href="stats"
-                      aria-label={t("stats")}
+                {huntPath ? (
+                  <div className="text-nowrap">
+                    <OverlayTrigger
+                      placement="bottom"
+                      overlay={
+                        <Tooltip id="tooltip-stats">{t("stats")}</Tooltip>
+                      }
                     >
-                      <ChartBarIcon />
-                    </a>
-                  </OverlayTrigger>
-                </div>
+                      <a
+                        className="btn btn-sm"
+                        href={`${huntPath}/stats`}
+                        aria-label={t("stats")}
+                      >
+                        <ChartBarIcon />
+                      </a>
+                    </OverlayTrigger>
+                  </div>
+                ) : null}
                 <div className="text-nowrap">{driveRedirect}</div>
-                <button
-                  type="button"
-                  className="btn btn-sm"
-                  onClick={toggleDrawer}
-                >
-                  <IconMenu2 aria-label={t("expand-menu")} />
-                </button>
+                <AnnouncementsBell huntId={hunt.id ?? huntId ?? null} />
+                <AccountMenu />
               </div>
             </div>
           </div>
         </div>
       </nav>
       <div style={{ height: `${headerHeight}px`, marginBottom: "5px" }} />
-      <Drawer
-        open={isOpen}
-        onClose={toggleDrawer}
-        direction="right"
-        zIndex={1040}
-        className="navbar-themed"
-        style={{
-          display: "flex",
-          flexDirection: "column",
-        }}
-      >
-        {hunt.is_admin && (
-          <a className="nav-link" href={`/hunts/${hunt.slug}/edit`}>
-            {t("hunt-settings")}
-          </a>
-        )}
-        <a className="nav-link" href="/hunts">
-          {t("back-to-index")}
-        </a>
-        <a className="nav-link" href="/tools">
-          {t("tools-and-references")}
-        </a>
-        <form method="post" action="/accounts/logout/">
-          <input
-            type="hidden"
-            name="csrfmiddlewaretoken"
-            value={Cookies.get("csrftoken") ?? ""}
-          />
-          <button type="submit" className="nav-link nav-link-button">
-            {t("logout")}
-          </button>
-        </form>
-        <div style={{ padding: ".5rem 1rem" }}>
-          {t("logged-in-as", {
-            user: window.LOGGED_IN_USER,
-          })}
-        </div>
-
-        <div
-          className="mt-auto"
-          style={{ padding: ".5rem 1rem", marginBottom: "36px" }}
-        >
-          <span
-            style={{
-              borderTop: "1px solid black",
-              width: "100%",
-              display: "inline-block",
-              fontWeight: "bold",
-              padding: ".5rem 1rem",
-            }}
-          >
-            {t("language")}
-          </span>
-          <div style={{ padding: ".5rem 1rem" }}>
-            <LanguageSelector />
-          </div>
-
-          <span
-            style={{
-              borderTop: "1px solid black",
-              width: "100%",
-              display: "inline-block",
-              fontWeight: "bold",
-            }}
-          >
-            {t("chat-settings")}
-          </span>
-          <div style={{ padding: ".5rem 1rem" }}>
-            <ChatVersionSelector />
-          </div>
-          <span
-            style={{
-              borderTop: "1px solid black",
-              width: "100%",
-              display: "inline-block",
-              fontWeight: "bold",
-              padding: ".5rem 1rem",
-            }}
-          >
-            {t("appearance")}
-          </span>
-          <div style={{ padding: ".5rem 1rem" }}>
-            <DarkModeToggle />
-          </div>
-        </div>
-      </Drawer>
     </>
   );
 };

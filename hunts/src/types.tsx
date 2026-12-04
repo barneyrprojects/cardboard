@@ -24,6 +24,8 @@ declare global {
   interface Window {
     FAVICON: string;
     LOGGED_IN_USER: string;
+    // Just the name (LOGGED_IN_USER also has the email).
+    LOGGED_IN_NAME: string;
     APP_SHORT_TITLE: string;
   }
 }
@@ -54,6 +56,20 @@ export interface VoiceRoom {
   invite_url: string;
   // The Discord voice channel, for occupancy (see voiceOccupancy).
   channel_id: string;
+}
+
+// A post in the team's Discord announcements channel.
+export interface Announcement {
+  id: number;
+  hunt_id: number;
+  author: { name: string; avatar_url: string };
+  content: string;
+  attachments: ChatAttachment[];
+  embeds: ChatEmbed[];
+  mentions: Record<string, string>;
+  created_at: string;
+  edited_at: string | null;
+  deleted: boolean;
 }
 
 // A message in a puzzle's chat, mirrored with its Discord channel.

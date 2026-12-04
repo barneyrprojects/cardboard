@@ -3,6 +3,7 @@ import { devtools } from "zustand/middleware";
 import { immer } from "zustand/middleware/immer";
 
 import { alertSlice, AlertSlice } from "./alertSlice";
+import { announcementsSlice, AnnouncementsSlice } from "./announcementsSlice";
 import { chatSlice, ChatSlice } from "./chatSlice";
 import {
   collapsedPuzzlesSlice,
@@ -15,6 +16,7 @@ import { puzzlesSlice, PuzzlesSlice } from "./puzzlesSlice";
 import { viewersSlice, ViewersSlice } from "./viewersSlice";
 
 export type RootState = AlertSlice &
+  AnnouncementsSlice &
   ChatSlice &
   CollapsedPuzzlesSlice &
   FilterSlice &
@@ -30,6 +32,7 @@ export const useStore = create<
   devtools(
     immer((...a) => ({
       ...alertSlice(...a),
+      ...announcementsSlice(...a),
       ...chatSlice(...a),
       ...collapsedPuzzlesSlice(...a),
       ...filterSlice(...a),

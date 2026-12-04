@@ -6,6 +6,9 @@ import { useSocket } from "./useSocket";
 export function useHuntViewers(huntId: HuntId | null) {
   const { setSnapshot, setPuzzleViewers, setConnected, setVoiceOccupancy } =
     useStore((store) => store.viewersSlice);
+  const upsertAnnouncement = useStore(
+    (store) => store.announcementsSlice.upsert
+  );
   useSocket(huntId ? `/ws/hunts/${huntId}/` : null, {
     onStatus: setConnected,
     onMessage: (data) => {
@@ -15,6 +18,8 @@ export function useHuntViewers(huntId: HuntId | null) {
         setPuzzleViewers(data.puzzle_id as PuzzleId, data.viewers);
       } else if (data.type === "voice_occupancy") {
         setVoiceOccupancy(data.channels);
+      } else if (data.type === "announcement") {
+        upsertAnnouncement(data.announcement);
       }
     },
   });

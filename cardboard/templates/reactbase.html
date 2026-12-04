@@ -34,6 +34,7 @@
              undefined (e.g. the header logo requested /static/undefined). -->
         <script>
            LOGGED_IN_USER = `{% if user.first_name %}{{user.first_name}} {{user.last_name}}{% else %}{{ user.username }}{% endif %}{% if user.email %} ({{user.email}}){% endif %}`
+           LOGGED_IN_NAME = `{% if user.first_name %}{{user.first_name}} {{user.last_name}}{% else %}{{ user.username }}{% endif %}`
            APP_SHORT_TITLE = `{{ APP_SHORT_TITLE }}`
            FAVICON = `{{ FAVICON }}`
         </script>
@@ -52,7 +53,7 @@
         {% endif %}
         {% endfor %}
 
-        <div class="pb-2">
+        <div class="pb-2 cb-main">
             {% block page_content %}{% endblock %}
         </div>
 

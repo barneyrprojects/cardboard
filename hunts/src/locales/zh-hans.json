@@ -140,5 +140,14 @@
   "chat-pinned": "已置顶",
   "chat-pinned-count_other": "{{count}} 条置顶消息",
   "chat-new-messages": "新消息",
-  "voice-room-occupants": "房间内：{{names}}"
+  "voice-room-occupants": "房间内：{{names}}",
+  "announcements": "公告",
+  "announcements-unread_other": "{{count}} 条未读公告",
+  "announcements-none": "还没有公告。团队 Discord 公告频道中的帖子会显示在这里。",
+  "announcements-new": "新公告",
+  "announcements-new-count_other": "{{count}} 条新公告",
+  "announcements-got-it": "知道了",
+  "puzzle-pane-collapse": "隐藏侧边栏",
+  "puzzle-pane-expand": "显示侧边栏（聊天、语音、查看者）",
+  "announcements-not-configured": "尚未设置公告频道。管理员可以在“狩猎设置 → Team announcements channel ID”中填写 Discord 频道 ID。"
 }

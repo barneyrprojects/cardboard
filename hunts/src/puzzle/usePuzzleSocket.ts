@@ -21,6 +21,9 @@ export function usePuzzleSocket(
   );
   const connected = useStore((store) => store.viewersSlice.connected);
 
+  const upsertAnnouncement = useStore(
+    (store) => store.announcementsSlice.upsert
+  );
   const send = useSocket(`/ws/puzzles/${puzzleId}/`, {
     onStatus: setConnected,
     onOpen: (sendNow) => sendNow({ type: "heartbeat", state: presenceState() }),
@@ -29,6 +32,8 @@ export function usePuzzleSocket(
         setPuzzleViewers(data.puzzle_id as PuzzleId, data.viewers);
       } else if (data.type === "voice_occupancy") {
         setVoiceOccupancy(data.channels);
+      } else if (data.type === "announcement") {
+        upsertAnnouncement(data.announcement);
       } else {
         onOtherMessage?.(data);
       }

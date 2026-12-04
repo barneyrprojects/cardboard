@@ -141,5 +141,16 @@
   "chat-pinned-count_one": "{{count}} pinned message",
   "chat-pinned-count_other": "{{count}} pinned messages",
   "chat-new-messages": "New messages",
-  "voice-room-occupants": "In this room: {{names}}"
+  "voice-room-occupants": "In this room: {{names}}",
+  "announcements": "Announcements",
+  "announcements-unread_one": "{{count}} unread announcement",
+  "announcements-unread_other": "{{count}} unread announcements",
+  "announcements-none": "No announcements yet. Posts in the team's Discord announcements channel show up here.",
+  "announcements-new": "New announcement",
+  "announcements-new-count_one": "{{count}} new announcement",
+  "announcements-new-count_other": "{{count}} new announcements",
+  "announcements-got-it": "Got it",
+  "puzzle-pane-collapse": "Hide side panel",
+  "puzzle-pane-expand": "Show side panel (chat, voice, viewers)",
+  "announcements-not-configured": "No announcements channel is set up yet. A hunt admin can add the Discord channel's ID under Hunt Settings → Team announcements channel ID."
 }

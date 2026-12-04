@@ -39,6 +39,23 @@ function sendPuzzleChat(puzzleId: PuzzleId, content: string, nonce: string) {
   }).then(handleErrors);
 }
 
+function getAnnouncements(huntId: HuntId) {
+  return fetch(`${API_PREFIX}/hunts/${huntId}/announcements`).then(
+    handleErrors
+  );
+}
+
+function markAnnouncementsRead(huntId: HuntId, upToId: number) {
+  return fetch(`${API_PREFIX}/hunts/${huntId}/announcements`, {
+    method: "POST",
+    headers: {
+      "X-CSRFToken": Cookies.get("csrftoken")!,
+      "Content-Type": "application/json",
+    },
+    body: JSON.stringify({ up_to_id: upToId }),
+  }).then(handleErrors);
+}
+
 function getPuzzles(huntId: HuntId) {
   const puzzlesApiUrl = `${API_PREFIX}/hunts/${huntId}/puzzles`;
   return fetch(puzzlesApiUrl).then(handleErrors);
@@ -179,6 +196,8 @@ export default {
   getHunt,
   getPuzzles,
   getPuzzleChat,
+  getAnnouncements,
+  markAnnouncementsRead,
   sendPuzzleChat,
   addPuzzle,
   deletePuzzle,

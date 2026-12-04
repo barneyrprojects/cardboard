@@ -94,10 +94,27 @@ export const PUZZLE_PRIORITIES: {
   value: PuzzlePriority;
   labelKey: string;
   color: string;
+  // Badge text colour that stays readable on `color`.
+  textColor: string;
 }[] = [
-  { value: 4, labelKey: "priority-urgent", color: "#dc3545" },
-  { value: 3, labelKey: "priority-high", color: "#fd7e14" },
-  { value: 2, labelKey: "priority-medium", color: "#6c757d" },
-  { value: 1, labelKey: "priority-low", color: "#0dcaf0" },
+  {
+    value: 4,
+    labelKey: "priority-urgent",
+    color: "#dc3545",
+    textColor: "#fff",
+  },
+  { value: 3, labelKey: "priority-high", color: "#fd7e14", textColor: "#fff" },
+  {
+    value: 2,
+    labelKey: "priority-medium",
+    color: "#ffc107",
+    textColor: "#212529",
+  },
+  {
+    value: 1,
+    labelKey: "priority-low",
+    color: "#0dcaf0",
+    textColor: "#212529",
+  },
 ];
 export const DEFAULT_PRIORITY: PuzzlePriority = 2;
