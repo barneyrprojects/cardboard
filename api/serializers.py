@@ -246,13 +246,26 @@ class PuzzleSerializer(serializers.ModelSerializer):
                 "Puzzle must be a meta to have puzzles assigned."
             )
         # Solved puzzles must have at least one correct guess, but not
-        # necessarily the other way around.
-        if get_merged("status") == "SOLVED" and not get_merged("guesses"):
-            raise serializers.ValidationError(
-                "Solved puzzles must have at least one correct guess."
+        # necessarily the other way around. (Only checked when the status is
+        # being set: the answer endpoints manage SOLVED themselves.)
+        if data.get("status") == Puzzle.SOLVED:
+            has_correct_guess = (
+                self.instance is not None
+                and self.instance.guesses.filter(status=Answer.CORRECT).exists()
             )
+            if not has_correct_guess:
+                raise serializers.ValidationError(
+                    "Solved puzzles must have at least one correct guess."
+                )
 
         return data
+
+    def validate_status(self, status):
+        if status == Puzzle.PENDING:
+            raise serializers.ValidationError(
+                "PENDING can't be set directly: it follows from submitted answers."
+            )
+        return status
 
     class Meta:
         model = Puzzle
@@ -270,6 +283,7 @@ class PuzzleSerializer(serializers.ModelSerializer):
             "metas",
             "feeders",
             "is_meta",
+            "priority",
             "voice_room",
             "created_on",
             "recent_editors",

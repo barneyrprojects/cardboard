@@ -145,6 +145,16 @@ body {
   cursor: pointer;
 }
 
+/* Priority column: a coloured left edge for anything but Medium. */
+.cb-priority-cell {
+  border-left: 3px solid transparent;
+}
+
+.cb-sortable-header {
+  cursor: pointer;
+  user-select: none;
+}
+
 .bootstrap .btn-add-puzzle {
   background-image: linear-gradient(135deg, #7f1d3a 0%, #b81d38 55%, #cf4a5f 100%);
   border-color: transparent;

@@ -1,4 +1,8 @@
-import { SPECIAL_TAG_ORDER } from "./constants";
+import {
+  DEFAULT_PRIORITY,
+  SPECIAL_TAG_ORDER,
+  STATUS_SORT_ORDER,
+} from "./constants";
 import { Puzzle, PuzzleTag } from "./types";
 
 export function isLightColor(color: string): boolean {
@@ -36,31 +40,40 @@ export function sortPuzzleTags(tags: PuzzleTag[]): PuzzleTag[] {
   });
 }
 
-export function puzzleComparator(a: Puzzle, b: Puzzle) {
-  // Solved puzzles should appear below unsolved ones
-  if (a.status == "SOLVED" && b.status != "SOLVED") {
-    return 1;
-  } else if (b.status == "SOLVED" && a.status != "SOLVED") {
-    return -1;
-  }
-  // Feeders before metas
-  if (!a.is_meta && b.is_meta) {
-    return -1;
-  } else if (a.is_meta && !b.is_meta) {
-    return 1;
-  }
-  // High-priority before untagged before low-priority
-  function priority(puzzle: Puzzle) {
-    if (puzzle.tags.some((x) => x.is_high_pri)) {
+function priorityOf(puzzle: Puzzle): number {
+  return puzzle.priority ?? DEFAULT_PRIORITY;
+}
+
+// Default dashboard order: solved puzzles last and feeders before metas (so
+// meta groups stay together), then priority, then status, then newest first.
+// `priorityDescending` flips only the priority step.
+export function makePuzzleComparator(priorityDescending = true) {
+  return (a: Puzzle, b: Puzzle) => {
+    // Solved puzzles should appear below unsolved ones
+    if (a.status == "SOLVED" && b.status != "SOLVED") {
       return 1;
-    } else if (puzzle.tags.some((x) => x.is_low_pri)) {
+    } else if (b.status == "SOLVED" && a.status != "SOLVED") {
       return -1;
     }
-    return 0;
-  }
-  if (priority(b) != priority(a)) {
-    return priority(b) - priority(a);
-  }
-  // Newer puzzles before old ones
-  return Date.parse(b.created_on) - Date.parse(a.created_on);
+    // Feeders before metas
+    if (!a.is_meta && b.is_meta) {
+      return -1;
+    } else if (a.is_meta && !b.is_meta) {
+      return 1;
+    }
+    if (priorityOf(a) != priorityOf(b)) {
+      return priorityDescending
+        ? priorityOf(b) - priorityOf(a)
+        : priorityOf(a) - priorityOf(b);
+    }
+    const statusDiff =
+      (STATUS_SORT_ORDER[a.status] ?? 0) - (STATUS_SORT_ORDER[b.status] ?? 0);
+    if (statusDiff != 0) {
+      return statusDiff;
+    }
+    // Newer puzzles before old ones
+    return Date.parse(b.created_on) - Date.parse(a.created_on);
+  };
 }
+
+export const puzzleComparator = makePuzzleComparator(true);

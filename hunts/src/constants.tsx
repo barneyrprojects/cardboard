@@ -1,3 +1,5 @@
+import type { PuzzlePriority, PuzzleStatus } from "./types";
+
 export const BACKSOLVED_TAG_COLOR = "#198754";
 
 export const SELECTABLE_TAG_COLORS = {
@@ -67,3 +69,35 @@ export const SPECIAL_TAG_ORDER = [
 
 export const SHEET_REDIRECT_BASE = "/puzzles/s";
 export const CHAT_PLATFORM = "discord";
+
+// Statuses a user can pick directly. SOLVED is offered separately once the
+// puzzle has a correct answer; PENDING only comes from the answer queue.
+export const USER_SETTABLE_STATUSES: PuzzleStatus[] = [
+  "NEW",
+  "SOLVING",
+  "STUCK",
+  "EXTRACTION",
+];
+
+// Order used when sorting puzzles of equal priority.
+export const STATUS_SORT_ORDER: Record<PuzzleStatus, number> = {
+  NEW: 0,
+  SOLVING: 1,
+  EXTRACTION: 2,
+  STUCK: 3,
+  PENDING: 4,
+  SOLVED: 5,
+};
+
+// Highest first, as shown in the priority dropdown.
+export const PUZZLE_PRIORITIES: {
+  value: PuzzlePriority;
+  labelKey: string;
+  color: string;
+}[] = [
+  { value: 4, labelKey: "priority-urgent", color: "#dc3545" },
+  { value: 3, labelKey: "priority-high", color: "#fd7e14" },
+  { value: 2, labelKey: "priority-medium", color: "#6c757d" },
+  { value: 1, labelKey: "priority-low", color: "#0dcaf0" },
+];
+export const DEFAULT_PRIORITY: PuzzlePriority = 2;

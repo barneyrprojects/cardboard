@@ -31,6 +31,8 @@ class PuzzleTag(models.Model):
     # Some special tag names
     # These must be kept in sync with the default tag list
     BACKSOLVED = "Backsolved"
+    # Legacy: priority is now Puzzle.priority, and these are no longer default
+    # tags. Hunts created before that may still have them.
     HIGH_PRIORITY = "High priority"
     LOW_PRIORITY = "Low priority"
     FREEBIE = "Freebie"
@@ -47,9 +49,7 @@ class PuzzleTag(models.Model):
     }
 
     DEFAULT_TAGS = [
-        # Special / status / priority tags
-        (HIGH_PRIORITY, PuzzleTagColor.RED),
-        (LOW_PRIORITY, PuzzleTagColor.YELLOW),
+        # Special / status tags (priority is a field on Puzzle now)
         (BACKSOLVED, PuzzleTagColor.GREEN),
         (FREEBIE, PuzzleTagColor.GREEN),
         (ON_CAMPUS, PuzzleTagColor.TEAL),

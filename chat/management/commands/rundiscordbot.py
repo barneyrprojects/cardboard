@@ -12,15 +12,47 @@ intents.message_content = True
 client = discord.Client(intents=intents)
 
 
+# Puzzle queries, kept synchronous so they can be tested directly.
+def unsolved_puzzles(hunt):
+    """Puzzles in progress: not solved, and not stuck (see stuck_puzzles)."""
+    return Puzzle.objects.filter(
+        hunt=hunt, status__in=[Puzzle.NEW, Puzzle.SOLVING, Puzzle.PENDING]
+    ).select_related("chat_room")
+
+
+def new_puzzles(hunt):
+    return Puzzle.objects.filter(hunt=hunt, status=Puzzle.NEW).select_related(
+        "chat_room"
+    )
+
+
+def priority_puzzles(hunt):
+    """Unsolved puzzles marked High or Urgent, most urgent first."""
+    return (
+        Puzzle.objects.filter(
+            hunt=hunt,
+            status__in=Puzzle.UNSOLVED_STATUSES,
+            priority__gte=Puzzle.Priority.HIGH,
+        )
+        .order_by("-priority", "name")
+        .select_related("chat_room")
+    )
+
+
 # Message response handlers
 async def send_puzzles_unsolved(message):
-    puzzles = await sync_to_async(list)(
-        Puzzle.objects.filter(
-            Q(hunt=settings.BOT_ACTIVE_HUNT),
-            Q(status=Puzzle.SOLVING) | Q(status=Puzzle.PENDING),
-        ).select_related("chat_room")
-    )
+    puzzles = await sync_to_async(list)(unsolved_puzzles(settings.BOT_ACTIVE_HUNT))
     await send_puzzles(message, puzzles, "Unsolved puzzles")
+
+
+async def send_puzzles_new(message):
+    puzzles = await sync_to_async(list)(new_puzzles(settings.BOT_ACTIVE_HUNT))
+    await send_puzzles(message, puzzles, "New puzzles (nobody on them yet)")
+
+
+async def send_puzzles_priority(message):
+    puzzles = await sync_to_async(list)(priority_puzzles(settings.BOT_ACTIVE_HUNT))
+    await send_puzzles(message, puzzles, "High-priority puzzles")
 
 
 async def send_puzzles_solved(message):
@@ -72,6 +104,8 @@ async def send_puzzles(message, puzzles, title):
         line_title = ""
         if p.is_solved():
             line_title += f"[{p.answer}] "
+        elif p.priority >= Puzzle.Priority.HIGH:
+            line_title += f"[{Puzzle.Priority(p.priority).label.upper()}] "
         line_title += p.name
 
         line = ""
@@ -84,9 +118,10 @@ async def send_puzzles(message, puzzles, title):
         if not line:
             line = "*no data*"
 
-        lines_with_titles.append((line_title, line))
+        lines_with_titles.append((-p.priority, line_title, line))
     print(f"lines: {lines_with_titles}")
-    lines_with_titles.sort()
+    # Most urgent first, then alphabetical.
+    lines_with_titles = [(t, line) for _, t, line in sorted(lines_with_titles)]
 
     # Discord embeds have a limit of:
     #   * 6000 total characters per embed
@@ -117,6 +152,8 @@ async def send_help(message):
 # Mapping from command names to response handlers.
 COMMANDS = {
     "unsolved": send_puzzles_unsolved,
+    "new": send_puzzles_new,
+    "priority": send_puzzles_priority,
     "solved": send_puzzles_solved,
     "stuck": send_puzzles_stuck,
     "tagged": send_puzzles_tagged,

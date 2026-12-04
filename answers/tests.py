@@ -38,7 +38,7 @@ class TestAnswers(TestCase):
 
     def test_answer_from_cardboard(self):
         self.assertEqual(list(self._puzzle.guesses.all()), [])
-        self.assertEqual(self._puzzle.status, Puzzle.SOLVING)
+        self.assertEqual(self._puzzle.status, Puzzle.NEW)
 
         guess = "a!@#1$%^&*() b  \t C \n d[2]{}\\'\"/?<>,. e~`"
         self.client.post(

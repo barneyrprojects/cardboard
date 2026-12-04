@@ -178,6 +178,19 @@ def handle_sheet_created(puzzle_id):
 
 
 @shared_task(rate_limit="6/m", acks_late=True)
+def handle_priority_change(puzzle_id, old_priority, new_priority):
+    puzzle = _get_puzzles_queryset().get(id=puzzle_id)
+    if not puzzle.chat_room:
+        return
+    try:
+        puzzle.chat_room.handle_priority_change(
+            Puzzle.Priority(old_priority).label, Puzzle.Priority(new_priority).label
+        )
+    except Exception as e:
+        logger.exception(f"handle_priority_change failed with error: {e}")
+
+
+@shared_task(rate_limit="6/m", acks_late=True)
 def handle_voice_room_change(puzzle_id):
     puzzle = _get_puzzles_queryset().select_related("voice_room").get(id=puzzle_id)
     if not puzzle.chat_room:

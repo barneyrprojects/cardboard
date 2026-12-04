@@ -15,7 +15,7 @@ import EditPuzzleTagsModal from "./EditPuzzleTagsModal";
 import useInterval from "@use-it/interval";
 import TagPill from "./TagPill";
 import { SiteHeader } from "./SiteHeader";
-import { puzzleComparator } from "./utils";
+import { makePuzzleComparator } from "./utils";
 
 import { useStore, RootState } from "./store";
 import type { HuntId, PuzzleId, Puzzle, PuzzleTableData } from "./types";
@@ -31,7 +31,11 @@ const MODAL_COMPONENTS: Record<string, any> = {
   EDIT_TAGS: EditPuzzleTagsModal,
 };
 
-const makePuzzleTableData = (ids: Puzzle[]): PuzzleTableData[] => {
+const makePuzzleTableData = (
+  ids: Puzzle[],
+  priorityDescending: boolean
+): PuzzleTableData[] => {
+  const puzzleComparator = makePuzzleComparator(priorityDescending);
   // Make a deep copy of everything first
   const rowsCopy: PuzzleTableData[] = ids.map((id) => ({
     ...id,
@@ -82,6 +86,9 @@ export const HuntViewMain = (props: { huntId: HuntId }) => {
     (state) => state.filterSlice
   );
   const filterSolved = useStore((state) => state.filterSlice.solveStateFilter);
+  const priorityDescending = useStore(
+    (state) => state.filterSlice.priorityDescending
+  );
   const { hideAlert } = useStore((state) => state.alertSlice);
 
   const l = useStore((state) => state.puzzlesSlice.lastUpdate);
@@ -104,8 +111,8 @@ export const HuntViewMain = (props: { huntId: HuntId }) => {
   }, [alert.id]);
 
   const tableData = React.useMemo(
-    () => makePuzzleTableData(Object.values(puzzles)),
-    [puzzles]
+    () => makePuzzleTableData(Object.values(puzzles), priorityDescending),
+    [puzzles, priorityDescending]
   );
 
   return (

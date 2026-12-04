@@ -16,10 +16,12 @@ import StatusCell from "./StatusCell";
 import TagCell from "./TagCell";
 import UsersCell from "./UsersCell";
 import VoiceRoomCell from "./VoiceRoomCell";
+import PriorityCell, { priorityInfo } from "./PriorityCell";
+import { DEFAULT_PRIORITY } from "./constants";
 import { LinkCell } from "./LinkCell";
 
 import { useStore } from "./store";
-import type { PuzzleRow, PuzzleTableData, PuzzleTag } from "./types";
+import type { Puzzle, PuzzleRow, PuzzleTableData, PuzzleTag } from "./types";
 
 function buildPuzzleTree(data: PuzzleTableData[]): {
   rows: PuzzleRow[];
@@ -171,6 +173,12 @@ const MetaColorbarRow = React.memo(
   )
 );
 
+// Left-edge accent on the priority cell; Medium (the default) gets none.
+function priorityAccent(priority: Puzzle["priority"]) {
+  const info = priorityInfo(priority);
+  return info.value === DEFAULT_PRIORITY ? "transparent" : info.color;
+}
+
 const PuzzleTableRowCells = React.memo(
   ({ row, color }: { row: PuzzleRow; color: string; language: string }) => (
     <>
@@ -182,6 +190,12 @@ const PuzzleTableRowCells = React.memo(
       ></td>
       <td>
         <NameCell row={row} value={row.original.name} />
+      </td>
+      <td
+        className="cb-priority-cell"
+        style={{ borderLeftColor: priorityAccent(row.original.priority) }}
+      >
+        <PriorityCell row={row} />
       </td>
       <td>
         <LinkCell row={row} />
@@ -271,6 +285,12 @@ export const PuzzleTable = React.memo(
     const hasVoiceRooms = useStore(
       (state) => state.huntSlice.hunt.voice_rooms.length > 0
     );
+    const priorityDescending = useStore(
+      (state) => state.filterSlice.priorityDescending
+    );
+    const togglePrioritySort = useStore(
+      (state) => state.filterSlice.togglePrioritySort
+    );
     const collapsedPuzzles = useStore((state) =>
       state.collapsedPuzzlesSlice.getCollapsedPuzzles(
         CURRENT_HUNT_ID.toString()
@@ -313,7 +333,7 @@ export const PuzzleTable = React.memo(
     };
     const visibleGroupIds = new Set(visibleRows.map(groupOf));
 
-    const headerColSpan = 10;
+    const headerColSpan = 11;
     const language = i18n.resolvedLanguage || "en";
     const rowsList: React.ReactNode[] = [];
     let seenVisibleGroup = false;
@@ -365,6 +385,15 @@ export const PuzzleTable = React.memo(
           <tr>
             <th className="table-side-colorbar"></th>
             <th className="col-2">{t("table-puzzle-name")}</th>
+            <th
+              className="cb-sortable-header text-nowrap"
+              role="button"
+              title={t("priority-sort-toggle")}
+              aria-sort={priorityDescending ? "descending" : "ascending"}
+              onClick={togglePrioritySort}
+            >
+              {t("table-puzzle-priority")} {priorityDescending ? "▼" : "▲"}
+            </th>
             <th className="col-1">{t("table-puzzle-links")}</th>
             <th className="col-2">{t("table-puzzle-tags")}</th>
             <th className="col-2">{t("table-puzzle-notes")}</th>

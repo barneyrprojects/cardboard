@@ -7,6 +7,17 @@ export type AnswerId = number & { readonly __brand: unique symbol };
 export type TagId = number & { readonly __brand: unique symbol };
 export type VoiceRoomId = number & { readonly __brand: unique symbol };
 
+export type PuzzleStatus =
+  | "NEW"
+  | "SOLVING"
+  | "SOLVED"
+  | "PENDING"
+  | "STUCK"
+  | "EXTRACTION";
+
+// Matches Puzzle.Priority on the server: higher is more urgent.
+export type PuzzlePriority = 1 | 2 | 3 | 4;
+
 declare global {
   const CURRENT_HUNT_ID: HuntId;
 
@@ -44,7 +55,8 @@ export interface Puzzle {
   notes: string;
   has_sheet: boolean;
   chat_room: ChatRoom | null;
-  status: "SOLVING" | "SOLVED" | "PENDING" | "STUCK" | "EXTRACTION";
+  status: PuzzleStatus;
+  priority: PuzzlePriority;
   tags: PuzzleTag[];
   guesses: PuzzleGuess[];
   metas: PuzzleId[];

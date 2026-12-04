@@ -3,6 +3,7 @@ import { Dropdown, DropdownButton } from "react-bootstrap";
 import { useTranslation } from "react-i18next";
 import api from "./api";
 
+import { USER_SETTABLE_STATUSES } from "./constants";
 import type { PuzzleRow } from "./types";
 import { useStore } from "./store";
 
@@ -16,7 +17,7 @@ export default function StatusCell({
   const huntId = useStore((store) => store.huntSlice.hunt.id);
   const { updatePuzzle } = useStore((store) => store.puzzlesSlice);
   const { t } = useTranslation();
-  const statuses_to_display = ["SOLVING", "STUCK", "EXTRACTION"];
+  const statuses_to_display: string[] = [...USER_SETTABLE_STATUSES];
   if (value === "SOLVED" || row.original.guesses?.length > 0) {
     statuses_to_display.push("SOLVED");
   }

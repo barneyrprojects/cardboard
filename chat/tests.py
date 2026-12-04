@@ -1,6 +1,7 @@
 from django.test import TestCase, override_settings
 
 import chat.tasks
+from chat.management.commands import rundiscordbot
 from hunts.models import Hunt
 from puzzles.models import Puzzle
 
@@ -340,3 +341,66 @@ class TestChatService(TestCase):
                     func("channel-id")
                 else:
                     func("guild-id", "channel-name-or-id")
+
+
+@override_settings(
+    CHAT_DEFAULT_SERVICE="FAKE",
+    CHAT_SERVICES={"FAKE": FakeChatService},
+)
+class TestPriorityAnnouncements(TestCase):
+    def setUp(self):
+        self.hunt = Hunt.objects.create(name="fake hunt", url="google.com")
+        self.fake_service = _fresh_fake_service()
+        chat_room = ChatRoom.objects.create(
+            name="p", service="FAKE", text_channel_id="p-text"
+        )
+        self.puzzle = Puzzle.objects.create(
+            name="p", hunt=self.hunt, url="p.com", chat_room=chat_room
+        )
+
+    def test_priority_change_posts_in_puzzle_channel(self):
+        chat.tasks.handle_priority_change(
+            self.puzzle.id, Puzzle.Priority.MEDIUM, Puzzle.Priority.URGENT
+        )
+        self.assertIn(
+            "Priority changed from Medium to **Urgent**.", self.fake_service.messages
+        )
+
+    def test_priority_tags_no_longer_announce(self):
+        self.puzzle.chat_room.handle_tag_added(self.puzzle, "High priority")
+        self.assertEqual(self.fake_service.messages, set())
+
+
+class TestBotQueries(TestCase):
+    def setUp(self):
+        self.hunt = Hunt.objects.create(name="bot hunt", url="b.com")
+
+        def make(name, status, priority=Puzzle.Priority.MEDIUM):
+            return Puzzle.objects.create(
+                name=name,
+                hunt=self.hunt,
+                url=f"{name}.com",
+                status=status,
+                priority=priority,
+            )
+
+        self.new = make("new", Puzzle.NEW, Puzzle.Priority.HIGH)
+        self.solving = make("solving", Puzzle.SOLVING, Puzzle.Priority.URGENT)
+        self.stuck = make("stuck", Puzzle.STUCK, Puzzle.Priority.HIGH)
+        self.solved = make("solved", Puzzle.SOLVED, Puzzle.Priority.URGENT)
+        self.low = make("low", Puzzle.SOLVING, Puzzle.Priority.LOW)
+
+    def test_unsolved_includes_new(self):
+        names = {p.name for p in rundiscordbot.unsolved_puzzles(self.hunt)}
+        self.assertEqual(names, {"new", "solving", "low"})
+
+    def test_new(self):
+        self.assertEqual(
+            [p.name for p in rundiscordbot.new_puzzles(self.hunt)], ["new"]
+        )
+
+    def test_priority_is_unsolved_high_or_urgent_most_urgent_first(self):
+        self.assertEqual(
+            [p.name for p in rundiscordbot.priority_puzzles(self.hunt)],
+            ["solving", "new", "stuck"],
+        )

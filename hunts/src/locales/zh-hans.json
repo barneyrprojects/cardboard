@@ -91,5 +91,15 @@
   "table-puzzle-voice": "语音",
   "voice-room-none": "无语音频道",
   "voice-room-none-short": "—",
-  "voice-room-choose": "选择语音频道"
+  "voice-room-choose": "选择语音频道",
+  "status-new": "新",
+  "status-pending": "待定",
+  "filter-new": "仅新谜题",
+  "table-puzzle-priority": "优先级",
+  "priority-sort-toggle": "切换优先级排序",
+  "priority-choose": "设置优先级",
+  "priority-low": "低",
+  "priority-medium": "中",
+  "priority-high": "高",
+  "priority-urgent": "紧急"
 }

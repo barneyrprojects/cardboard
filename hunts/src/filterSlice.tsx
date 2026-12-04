@@ -11,6 +11,7 @@ export enum SOLVE_STATE_FILTER_OPTIONS {
   ALL = 1,
   UNSOLVED = 2, // Excludes all solved puzzles and their feeders.
   UNSOLVED_WITH_SOLVED_METAS = 3, // Includes unsolved feeders with solved metas.
+  NEW_ONLY = 4, // Puzzles nobody has started (plus the metas they feed).
 }
 
 export interface FilterSlice {
@@ -19,8 +20,10 @@ export interface FilterSlice {
     solveStateFilter: SOLVE_STATE_FILTER_OPTIONS;
     tags: PuzzleTag[];
     voiceRoomFilter: VoiceRoomFilter;
+    priorityDescending: boolean;
 
     setFilterValue: (filterValue: string) => void;
+    togglePrioritySort: () => void;
     setVoiceRoomFilter: (voiceRoomFilter: VoiceRoomFilter) => void;
     setSolveStateFilter: (solveStateFilter: SOLVE_STATE_FILTER_OPTIONS) => void;
     toggleFilterTag: (newTag: PuzzleTag) => void;
@@ -38,10 +41,17 @@ export const filterSlice: StateCreator<
     solveStateFilter: SOLVE_STATE_FILTER_OPTIONS.ALL,
     tags: [] as PuzzleTag[],
     voiceRoomFilter: "all" as VoiceRoomFilter,
+    priorityDescending: true,
 
     setFilterValue: (filterValue: string) => {
       set((state) => {
         state.filterSlice.filterValue = filterValue;
+      });
+    },
+    togglePrioritySort: () => {
+      set((state) => {
+        state.filterSlice.priorityDescending =
+          !state.filterSlice.priorityDescending;
       });
     },
     setVoiceRoomFilter: (voiceRoomFilter: VoiceRoomFilter) => {

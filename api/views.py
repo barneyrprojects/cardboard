@@ -326,6 +326,17 @@ class PuzzleViewSet(viewsets.ModelViewSet):
                         lambda: chat.tasks.handle_puzzle_meta_change.delay(puzzle.id)
                     )
 
+                if "priority" in data and data["priority"] != puzzle.priority:
+                    old_priority = puzzle.priority
+                    puzzle.priority = data["priority"]
+                    puzzle.save(update_fields=["priority"])
+                    if puzzle.chat_room:
+                        transaction.on_commit(
+                            lambda: chat.tasks.handle_priority_change.delay(
+                                puzzle.id, old_priority, puzzle.priority
+                            )
+                        )
+
                 if "voice_room" in data and data["voice_room"] != puzzle.voice_room:
                     puzzle.voice_room = data["voice_room"]
                     puzzle.save(update_fields=["voice_room"])

@@ -70,6 +70,12 @@ class FakeChatService(ChatService):
     def handle_puzzle_rename(self, channel_id, new_name):
         self.renamed_channels[channel_id] = new_name
 
+    def handle_tag_added(self, channel_id, puzzle, tag_name):
+        pass
+
+    def handle_tag_removed(self, channel_id, puzzle, tag_name):
+        pass
+
     def set_channel_topic(self, channel_id, topic):
         self.topics[channel_id] = topic
 

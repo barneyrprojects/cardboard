@@ -38,20 +38,30 @@ class Puzzle(SoftDeleteModel):
     notes = models.TextField(default="", blank=True)
     sheet = models.URLField(default=None, unique=True, null=True, blank=True)
 
+    NEW = "NEW"  # Nobody has started on it yet
     SOLVING = "SOLVING"
     PENDING = "PENDING"  # Only supported when answer_queue_enabled is True
     SOLVED = "SOLVED"
     STUCK = "STUCK"
     EXTRACTION = "EXTRACTION"
-    ALL_STATUSES = [SOLVING, PENDING, SOLVED, STUCK, EXTRACTION]
-    # Users should only be able to change status to one of these 3.
-    VISIBLE_STATUS_CHOICES = [SOLVING, STUCK, EXTRACTION]
+    ALL_STATUSES = [NEW, SOLVING, PENDING, SOLVED, STUCK, EXTRACTION]
+    # Users can set these directly. SOLVED and PENDING follow from answers.
+    VISIBLE_STATUS_CHOICES = [NEW, SOLVING, STUCK, EXTRACTION]
+    UNSOLVED_STATUSES = [NEW, SOLVING, PENDING, STUCK, EXTRACTION]
 
     status = models.CharField(
         max_length=10,
         choices=[(status, status) for status in ALL_STATUSES],
-        default=SOLVING,
+        default=NEW,
     )
+
+    class Priority(models.IntegerChoices):
+        LOW = 1, "Low"
+        MEDIUM = 2, "Medium"
+        HIGH = 3, "High"
+        URGENT = 4, "Urgent"
+
+    priority = models.IntegerField(choices=Priority.choices, default=Priority.MEDIUM)
 
     # Deprecated. Use guesses instead (see answers/models.py) which points to an Answer
     # object.

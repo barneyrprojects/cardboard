@@ -92,12 +92,13 @@ class ApiTests(CardboardTestCase, APITestCase):
                 "notes": "",
                 "has_sheet": False,
                 "chat_room": None,
-                "status": "SOLVING",
+                "status": "NEW",
                 "tags": [],
                 "guesses": [],
                 "metas": [],
                 "feeders": [],
                 "is_meta": False,
+                "priority": Puzzle.Priority.MEDIUM,
                 "voice_room": None,
                 "created_on": puzzle.created_on.astimezone(
                     timezone.get_current_timezone()
@@ -260,7 +261,7 @@ class ApiTests(CardboardTestCase, APITestCase):
         )
         puzzle.refresh_from_db()
         self.assertEqual(puzzle.correct_answers(), [])
-        self.assertEqual(puzzle.status, Puzzle.SOLVING)
+        self.assertEqual(puzzle.status, Puzzle.NEW)
 
     def test_delete_answer(self):
         self.check_response_status(
@@ -745,6 +746,97 @@ class VoiceRoomApiTests(CardboardTestCase, APITestCase):
         mock_announce.assert_called_once()
 
         # Detach so tearDown's delete doesn't queue channel cleanup.
+        Puzzle.objects.filter(pk=self.puzzle.pk).update(chat_room=None)
+
+
+@override_settings(
+    CHAT_DEFAULT_SERVICE=None,
+    CHAT_SERVICES={},
+)
+class PriorityAndStatusApiTests(CardboardTestCase, APITestCase):
+    def setUp(self):
+        super().setUp()
+        self.check_response_status(
+            self.create_puzzle({"name": TEST_NAME, "url": TEST_URL})
+        )
+        self.puzzle = Puzzle.objects.get()
+
+    def _patch(self, data):
+        return self.client.patch(
+            f"/api/v1/hunts/{self._hunt.pk}/puzzles/{self.puzzle.pk}",
+            data,
+            format="json",
+        )
+
+    def test_new_puzzle_is_new_and_medium(self):
+        self.assertEqual(self.puzzle.status, Puzzle.NEW)
+        self.assertEqual(self.puzzle.priority, Puzzle.Priority.MEDIUM)
+
+    def test_create_with_priority(self):
+        response = self.create_puzzle(
+            {"name": "urgent one", "url": "https://u.test", "priority": 4}
+        )
+        self.check_response_status(response)
+        self.assertEqual(response.data["priority"], Puzzle.Priority.URGENT)
+
+    def test_set_each_priority(self):
+        for priority in Puzzle.Priority:
+            response = self._patch({"priority": priority.value})
+            self.check_response_status(response)
+            self.assertEqual(response.data["priority"], priority.value)
+            self.puzzle.refresh_from_db()
+            self.assertEqual(self.puzzle.priority, priority)
+
+    def test_reject_invalid_priority(self):
+        for bad in [0, 5, 99, "high", None]:
+            self.check_response_status(
+                self._patch({"priority": bad}), status.HTTP_400_BAD_REQUEST
+            )
+        self.puzzle.refresh_from_db()
+        self.assertEqual(self.puzzle.priority, Puzzle.Priority.MEDIUM)
+
+    def test_user_settable_statuses(self):
+        for new_status in [Puzzle.SOLVING, Puzzle.STUCK, Puzzle.EXTRACTION, Puzzle.NEW]:
+            self.check_response_status(self._patch({"status": new_status}))
+            self.puzzle.refresh_from_db()
+            self.assertEqual(self.puzzle.status, new_status)
+
+    def test_pending_rejected(self):
+        self.check_response_status(
+            self._patch({"status": Puzzle.PENDING}), status.HTTP_400_BAD_REQUEST
+        )
+        self.puzzle.refresh_from_db()
+        self.assertEqual(self.puzzle.status, Puzzle.NEW)
+
+    def test_solved_rejected_without_correct_answer(self):
+        self.check_response_status(
+            self._patch({"status": Puzzle.SOLVED}), status.HTTP_400_BAD_REQUEST
+        )
+        self.puzzle.refresh_from_db()
+        self.assertEqual(self.puzzle.status, Puzzle.NEW)
+
+    def test_unknown_status_rejected(self):
+        self.check_response_status(
+            self._patch({"status": "DONE"}), status.HTTP_400_BAD_REQUEST
+        )
+
+    @patch("chat.tasks.handle_priority_change.delay")
+    def test_priority_change_announced_once(self, mock_announce):
+        self.puzzle.chat_room = ChatRoom.objects.create(
+            name=TEST_NAME, service="DISCORD"
+        )
+        self.puzzle.save()
+
+        with self.captureOnCommitCallbacks(execute=True):
+            self._patch({"priority": Puzzle.Priority.URGENT})
+        mock_announce.assert_called_once_with(
+            self.puzzle.pk, Puzzle.Priority.MEDIUM, Puzzle.Priority.URGENT
+        )
+
+        with self.captureOnCommitCallbacks(execute=True):
+            self._patch({"priority": Puzzle.Priority.URGENT})
+        mock_announce.assert_called_once()
+
         Puzzle.objects.filter(pk=self.puzzle.pk).update(chat_room=None)
 
 

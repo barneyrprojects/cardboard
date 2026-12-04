@@ -36,6 +36,21 @@ export function filterRowsBySolveState(
     return filterWithSolvedMetas(rows);
   }
 
+  if (filterValue === SOLVE_STATE_FILTER_OPTIONS.NEW_ONLY) {
+    // Keep NEW puzzles, plus any meta that has a NEW feeder (for context).
+    const filterNew = (rowList: PuzzleRow[]): PuzzleRow[] => {
+      const result: PuzzleRow[] = [];
+      for (const row of rowList) {
+        const filteredSubRows = filterNew(row.subRows);
+        if (row.original.status === "NEW" || filteredSubRows.length > 0) {
+          result.push({ ...row, subRows: filteredSubRows });
+        }
+      }
+      return result;
+    };
+    return filterNew(rows);
+  }
+
   return rows;
 }
 
@@ -57,6 +72,10 @@ export const SolvedStateFilter = () => {
     {
       value: SOLVE_STATE_FILTER_OPTIONS.UNSOLVED_WITH_SOLVED_METAS,
       labelKey: "filter-unsolved-plus",
+    },
+    {
+      value: SOLVE_STATE_FILTER_OPTIONS.NEW_ONLY,
+      labelKey: "filter-new",
     },
   ];
   const currentLabelKey =

@@ -91,5 +91,15 @@
   "table-puzzle-voice": "Voice",
   "voice-room-none": "No voice room",
   "voice-room-none-short": "—",
-  "voice-room-choose": "Choose a voice room"
+  "voice-room-choose": "Choose a voice room",
+  "status-new": "NEW",
+  "status-pending": "PENDING",
+  "filter-new": "New only",
+  "table-puzzle-priority": "Priority",
+  "priority-sort-toggle": "Toggle priority sort order",
+  "priority-choose": "Set priority",
+  "priority-low": "Low",
+  "priority-medium": "Medium",
+  "priority-high": "High",
+  "priority-urgent": "Urgent"
 }

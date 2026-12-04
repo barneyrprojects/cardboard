@@ -3,8 +3,6 @@ from django.db import models
 from django.dispatch import receiver
 from django_softdelete.models import SoftDeleteModel
 
-from puzzles.puzzle_tag import PuzzleTag
-
 
 def _get_default_service():
     return settings.CHAT_DEFAULT_SERVICE
@@ -236,10 +234,12 @@ class ChatRoom(SoftDeleteModel):
             embedded_urls = puzzle.create_field_url_map()
         self.send_message(msg, embedded_urls, pin=True)
 
+    def handle_priority_change(self, old_priority_label, new_priority_label):
+        self.send_message(
+            f"Priority changed from {old_priority_label} to **{new_priority_label}**."
+        )
+
     def handle_tag_added(self, puzzle, tag_name):
-        if tag_name in [PuzzleTag.HIGH_PRIORITY, PuzzleTag.LOW_PRIORITY]:
-            self.send_message(f"This puzzle was marked {tag_name}")
-            return
         # Any service-specific logic should go in the handler below
         self.get_service().handle_tag_added(
             self.puzzle.hunt.settings.discord_puzzle_announcements_channel_id,
