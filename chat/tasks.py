@@ -170,9 +170,65 @@ def handle_sheet_created(puzzle_id):
         return
     try:
         msg = "Sheet has been created!"
-        puzzle.chat_room.send_message(msg, embedded_urls={"Sheet": puzzle.sheet}, pin=True)
+        puzzle.chat_room.send_message(
+            msg, embedded_urls={"Sheet": puzzle.sheet}, pin=True
+        )
     except Exception as e:
         logger.exception(f"handle_sheet_created failed with error: {e}")
+
+
+@shared_task(rate_limit="6/m", acks_late=True)
+def handle_voice_room_change(puzzle_id):
+    puzzle = _get_puzzles_queryset().select_related("voice_room").get(id=puzzle_id)
+    if not puzzle.chat_room:
+        return
+    try:
+        puzzle.chat_room.handle_voice_room_change(puzzle.voice_room)
+    except Exception as e:
+        logger.exception(f"handle_voice_room_change failed with error: {e}")
+
+
+@shared_task(acks_late=True)
+def sync_voice_rooms(hunt_id, service_name):
+    """Mirrors the voice channels in the hunt's voice rooms category into
+    VoiceRoom rows: adds new ones (with a permanent invite), renames and
+    reorders existing ones, and removes rooms whose channel is gone."""
+    from django.conf import settings
+
+    from chat.models import VoiceRoom
+
+    hunt = Hunt.objects.select_related("settings").get(pk=hunt_id)
+    guild_id = hunt.settings.discord_guild_id
+    if not guild_id:
+        logger.warning(f"Can't sync voice rooms for {hunt}: no Discord guild ID set")
+        return
+
+    service = settings.CHAT_SERVICES[service_name].get_instance()
+    channels = service.list_voice_channels(
+        guild_id, hunt.settings.discord_voice_rooms_category
+    )
+    if channels is None:
+        logger.warning(f"Couldn't list Discord voice channels for {hunt}")
+        return
+
+    existing = {r.channel_id: r for r in VoiceRoom.objects.filter(hunt=hunt)}
+    seen = set()
+    for channel in channels:
+        seen.add(channel["id"])
+        room = existing.get(channel["id"])
+        if room is None:
+            room = VoiceRoom(hunt=hunt, service=service_name, channel_id=channel["id"])
+        room.name = channel["name"]
+        room.position = channel.get("position", 0)
+        if not room.invite_url:
+            room.invite_url = (
+                service.create_channel_url(guild_id, channel["id"], is_audio=True) or ""
+            )
+        room.save()
+
+    # Puzzles in a deleted room fall back to no room (on_delete=SET_NULL).
+    VoiceRoom.objects.filter(hunt=hunt).exclude(channel_id__in=seen).delete()
+    logger.info(f"Synced {len(seen)} voice rooms for {hunt}")
 
 
 @shared_task(rate_limit="6/m", acks_late=True)

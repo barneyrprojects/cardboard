@@ -67,6 +67,7 @@ function updatePuzzle(
     is_meta?: boolean;
     create_channels?: boolean;
     status?: string;
+    voice_room?: number | null;
   }
 ) {
   const puzzleApiUrl = `${API_PREFIX}/hunts/${huntId}/puzzles/${puzzleId}`;

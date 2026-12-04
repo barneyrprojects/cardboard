@@ -77,6 +77,14 @@ class Puzzle(SoftDeleteModel):
         "chat.ChatRoom", on_delete=models.SET_NULL, null=True, blank=True
     )
 
+    voice_room = models.ForeignKey(
+        "chat.VoiceRoom",
+        on_delete=models.SET_NULL,
+        null=True,
+        blank=True,
+        related_name="puzzles",
+    )
+
     discord_channel_id = models.CharField(
         max_length=50, unique=True, blank=True, null=True
     )

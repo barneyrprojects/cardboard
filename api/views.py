@@ -326,6 +326,14 @@ class PuzzleViewSet(viewsets.ModelViewSet):
                         lambda: chat.tasks.handle_puzzle_meta_change.delay(puzzle.id)
                     )
 
+                if "voice_room" in data and data["voice_room"] != puzzle.voice_room:
+                    puzzle.voice_room = data["voice_room"]
+                    puzzle.save(update_fields=["voice_room"])
+                    if puzzle.chat_room:
+                        transaction.on_commit(
+                            lambda: chat.tasks.handle_voice_room_change.delay(puzzle.id)
+                        )
+
                 if (
                     "create_channels" in request.data
                     and request.data["create_channels"]

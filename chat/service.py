@@ -69,3 +69,12 @@ class ChatService:
 
     def handle_puzzle_rename(self, channel_id, new_name):
         raise NotImplementedError
+
+    def set_channel_topic(self, channel_id, topic):
+        raise NotImplementedError
+
+    def list_voice_channels(self, guild_id, category_name):
+        """Returns [{"id", "name", "position"}] for the voice channels in every
+        category called category_name (case-insensitive), or None if the
+        service couldn't be reached."""
+        raise NotImplementedError

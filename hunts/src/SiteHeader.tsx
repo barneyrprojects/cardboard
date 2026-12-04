@@ -10,6 +10,7 @@ import { ChatVersionSelector } from "./chatSelector";
 import { LanguageSelector } from "./LanguageSelector";
 import GlobalFilter from "./GlobalFilter";
 import { SolvedStateFilter } from "./solveStateFilter";
+import { VoiceRoomFilterDropdown } from "./VoiceRoomCell";
 import { IconMenu2, IconPlus } from "@tabler/icons";
 import "react-modern-drawer/dist/index.css";
 import { useStore } from "./store";
@@ -138,6 +139,9 @@ export const SiteHeader = ({ huntId }: { huntId?: HuntId }) => {
               <GlobalFilter />
               <div className="d-flex align-items-center text-nowrap">
                 <SolvedStateFilter />
+              </div>
+              <div className="d-flex align-items-center text-nowrap">
+                <VoiceRoomFilterDropdown />
               </div>
             </div>
 

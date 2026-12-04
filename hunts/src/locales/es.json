@@ -86,5 +86,10 @@
   "dark-teal": "Verde azulado oscuro",
   "sky-blue": "Azul cielo",
   "blue": "Azul",
-  "indigo": "Índigo"
+  "indigo": "Índigo",
+  "filter-voice": "Voz:",
+  "table-puzzle-voice": "Voz",
+  "voice-room-none": "Sin sala de voz",
+  "voice-room-none-short": "—",
+  "voice-room-choose": "Elegir una sala de voz"
 }

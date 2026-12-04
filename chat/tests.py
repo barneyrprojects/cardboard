@@ -1,10 +1,11 @@
 from django.test import TestCase, override_settings
 
+import chat.tasks
 from hunts.models import Hunt
 from puzzles.models import Puzzle
 
 from .fake_service import FakeChatService
-from .models import ChatRoom
+from .models import ChatRoom, VoiceRoom
 from .service import ChatService
 
 
@@ -16,8 +17,12 @@ from .service import ChatService
     },
 )
 class TestChatRoom(TestCase):
+    """Per-puzzle voice channels turned on: the pre-voice-rooms behaviour."""
+
     def setUp(self):
         hunt = Hunt.objects.create(name="fake hunt", url="google.com")
+        hunt.settings.create_voice_channel_per_puzzle = True
+        hunt.settings.save()
         self.meta = Puzzle.objects.create(
             name="meta",
             hunt=hunt,
@@ -169,6 +174,138 @@ class TestChatRoom(TestCase):
         self.assertIn(msg, self.fake_service.messages)
 
 
+def _fresh_fake_service():
+    service = FakeChatService.get_instance()
+    service.__init__(None)  # the instance is a shared singleton: reset its state
+    return service
+
+
+@override_settings(
+    CHAT_DEFAULT_SERVICE="FAKE",
+    CHAT_SERVICES={"FAKE": FakeChatService},
+)
+class TestTextOnlyChannels(TestCase):
+    """The default: puzzles get a text channel and no voice channel."""
+
+    def setUp(self):
+        self.hunt = Hunt.objects.create(name="fake hunt", url="google.com")
+        self.fake_service = _fresh_fake_service()
+
+    def _make_puzzle(self, name="puzzle"):
+        room = ChatRoom.objects.create(name=name, service="FAKE")
+        return Puzzle.objects.create(
+            name=name, hunt=self.hunt, url=f"{name}.com", chat_room=room
+        )
+
+    def test_flag_defaults_off(self):
+        self.assertFalse(self.hunt.settings.create_voice_channel_per_puzzle)
+
+    def test_creating_puzzle_channels_makes_text_channel_only(self):
+        puzzle = self._make_puzzle()
+        chat.tasks.create_channels_for_puzzle(puzzle.id)
+
+        puzzle.chat_room.refresh_from_db()
+        self.assertIn(puzzle.chat_room.text_channel_id, self.fake_service.text_channels)
+        self.assertIsNone(puzzle.chat_room.audio_channel_id)
+        self.assertEqual(self.fake_service.audio_channels, set())
+
+    def test_flag_on_restores_voice_channel_per_puzzle(self):
+        self.hunt.settings.create_voice_channel_per_puzzle = True
+        self.hunt.settings.save()
+        puzzle = self._make_puzzle()
+        chat.tasks.create_channels_for_puzzle(puzzle.id)
+
+        puzzle.chat_room.refresh_from_db()
+        self.assertIn(puzzle.chat_room.text_channel_id, self.fake_service.text_channels)
+        self.assertIn(
+            puzzle.chat_room.audio_channel_id, self.fake_service.audio_channels
+        )
+
+    def test_text_only_room_lifecycle_skips_audio(self):
+        puzzle = self._make_puzzle()
+        room = puzzle.chat_room
+        room.create_channels()
+        room.archive_channels()
+        room.update_category()
+        room.unarchive_channels()
+        room.handle_puzzle_rename("renamed")
+        self.assertEqual(
+            self.fake_service.renamed_channels, {room.text_channel_id: "renamed"}
+        )
+        room.delete_channels()
+        self.assertEqual(self.fake_service.text_channels, set())
+
+
+@override_settings(
+    CHAT_DEFAULT_SERVICE="FAKE",
+    CHAT_SERVICES={"FAKE": FakeChatService},
+)
+class TestVoiceRooms(TestCase):
+    def setUp(self):
+        self.hunt = Hunt.objects.create(name="fake hunt", url="google.com")
+        self.hunt.settings.discord_guild_id = "guild"
+        self.hunt.settings.save()
+        self.fake_service = _fresh_fake_service()
+        self.fake_service.voice_channels_by_category["voice rooms"] = [
+            {"id": "v2", "name": "Room B", "position": 2},
+            {"id": "v1", "name": "Room A", "position": 1},
+        ]
+
+    def test_sync_creates_rooms_with_invites(self):
+        chat.tasks.sync_voice_rooms(self.hunt.id, "FAKE")
+        rooms = list(VoiceRoom.objects.filter(hunt=self.hunt))
+        self.assertEqual([r.name for r in rooms], ["Room A", "Room B"])
+        self.assertEqual(rooms[0].invite_url, "https://discord.gg/fake-v1")
+
+    def test_sync_updates_and_removes_rooms(self):
+        chat.tasks.sync_voice_rooms(self.hunt.id, "FAKE")
+        room_b = VoiceRoom.objects.get(channel_id="v2")
+        puzzle = Puzzle.objects.create(
+            name="p", hunt=self.hunt, url="p.com", voice_room=room_b
+        )
+
+        self.fake_service.voice_channels_by_category["voice rooms"] = [
+            {"id": "v1", "name": "Room A renamed", "position": 1},
+        ]
+        chat.tasks.sync_voice_rooms(self.hunt.id, "FAKE")
+
+        self.assertEqual(
+            list(VoiceRoom.objects.values_list("name", flat=True)), ["Room A renamed"]
+        )
+        puzzle.refresh_from_db()
+        self.assertIsNone(puzzle.voice_room)
+
+    def test_sync_without_guild_does_nothing(self):
+        self.hunt.settings.discord_guild_id = ""
+        self.hunt.settings.save()
+        chat.tasks.sync_voice_rooms(self.hunt.id, "FAKE")
+        self.assertFalse(VoiceRoom.objects.exists())
+
+    def test_voice_room_change_posts_message_and_sets_topic(self):
+        room = VoiceRoom.objects.create(
+            hunt=self.hunt, name="Room A", channel_id="v1", invite_url="https://x.y/z"
+        )
+        chat_room = ChatRoom.objects.create(
+            name="p", service="FAKE", text_channel_id="p-text"
+        )
+        puzzle = Puzzle.objects.create(
+            name="p", hunt=self.hunt, url="p.com", chat_room=chat_room, voice_room=room
+        )
+
+        chat.tasks.handle_voice_room_change(puzzle.id)
+        self.assertIn(
+            "🔊 Now in **Room A** – https://x.y/z", self.fake_service.messages
+        )
+        self.assertEqual(
+            self.fake_service.topics["p-text"], "🔊 Room A – https://x.y/z"
+        )
+
+        puzzle.voice_room = None
+        puzzle.save()
+        chat.tasks.handle_voice_room_change(puzzle.id)
+        self.assertEqual(self.fake_service.topics["p-text"], "")
+
+
 class TestChatService(TestCase):
     def test_base_chat_service_constructor_raises_error(self):
         with self.assertRaises(NotImplementedError):
@@ -190,7 +327,7 @@ class TestChatService(TestCase):
                     func("channel-name-or-id", "msg")
                 elif f == "handle_tag_added" or f == "handle_tag_removed":
                     func("channel-id", "puzzle", "tag")
-                elif f == "handle_puzzle_rename":
+                elif f in ["handle_puzzle_rename", "set_channel_topic"]:
                     func("channel", "name")
                 elif f == "categorize_channel":
                     func("guild-id", "channel-name-or-id", "category-name")

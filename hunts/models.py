@@ -259,6 +259,25 @@ class HuntSettings(models.Model):
         help_text="Toggles whether puzzles should have chat channels created by default",
     )
 
+    create_voice_channel_per_puzzle = models.BooleanField(
+        default=False,
+        help_text=(
+            "Toggles whether each puzzle also gets its own Discord voice channel. "
+            "When off, puzzles get a text channel only and solvers join one of the "
+            "shared voice rooms instead."
+        ),
+    )
+
+    discord_voice_rooms_category = models.CharField(
+        max_length=128,
+        default="voice rooms",
+        blank=True,
+        help_text=(
+            "The Discord category holding the shared voice rooms. "
+            '"Sync voice rooms" imports every voice channel in this category.'
+        ),
+    )
+
     discord_guild_id = models.CharField(
         max_length=128,
         blank=True,

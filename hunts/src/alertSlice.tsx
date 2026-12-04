@@ -2,7 +2,7 @@ import { StateCreator } from "zustand";
 
 import { RootState } from "./store";
 
-enum AlertWindowType {
+export enum AlertWindowType {
   SUCCESS = "success",
   DANGER = "danger",
   WARNING = "warning",

@@ -8,7 +8,7 @@ from rest_framework.validators import UniqueTogetherValidator
 from url_normalize import url_normalize
 
 from answers.models import Answer
-from chat.models import ChatRoom
+from chat.models import ChatRoom, VoiceRoom
 from hunts.models import Hunt
 from puzzles.models import Puzzle, PuzzleTag
 
@@ -37,9 +37,17 @@ class PuzzleNotesSerializer(serializers.ModelSerializer):
         )
 
 
+class VoiceRoomSerializer(serializers.ModelSerializer):
+    class Meta:
+        model = VoiceRoom
+        fields = ("id", "name", "invite_url")
+        read_only_fields = fields
+
+
 class HuntSerializer(serializers.ModelSerializer):
     has_drive = serializers.SerializerMethodField()
     puzzle_tags = PuzzleTagSerializer(required=False, many=True)
+    voice_rooms = VoiceRoomSerializer(many=True, read_only=True)
     create_channel_by_default = serializers.SerializerMethodField()
     is_admin = serializers.SerializerMethodField()
 
@@ -64,6 +72,7 @@ class HuntSerializer(serializers.ModelSerializer):
             "has_drive",
             "is_admin",
             "puzzle_tags",
+            "voice_rooms",
             "create_channel_by_default",
         )
 
@@ -148,6 +157,17 @@ class PuzzleSerializer(serializers.ModelSerializer):
     recent_editors = serializers.SerializerMethodField()
     top_editors = serializers.SerializerMethodField()
     last_edited_on = serializers.SerializerMethodField()
+    voice_room = serializers.PrimaryKeyRelatedField(
+        queryset=VoiceRoom.objects.all(), allow_null=True, required=False
+    )
+
+    def validate_voice_room(self, voice_room):
+        if voice_room is None:
+            return None
+        hunt = self.instance.hunt if self.instance else self.context.get("hunt")
+        if hunt is None or voice_room.hunt_id != hunt.pk:
+            raise serializers.ValidationError("That voice room is in a different hunt.")
+        return voice_room
 
     def get_guesses(self, obj):
         # Show only correct guesses.
@@ -250,6 +270,7 @@ class PuzzleSerializer(serializers.ModelSerializer):
             "metas",
             "feeders",
             "is_meta",
+            "voice_room",
             "created_on",
             "recent_editors",
             "top_editors",

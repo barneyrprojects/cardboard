@@ -120,6 +120,8 @@ class HuntSettingsForm(forms.ModelForm):
     )
     DISCORD_FIELDS = (
         "create_channel_by_default",
+        "create_voice_channel_per_puzzle",
+        "discord_voice_rooms_category",
         "discord_guild_id",
         "discord_puzzle_announcements_channel_id",
         "discord_metas_category",

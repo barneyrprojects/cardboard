@@ -9,6 +9,8 @@ from rest_framework.test import APITestCase
 import google_api_lib
 import google_api_lib.tests
 from accounts.models import Puzzler
+from chat.models import ChatRoom, VoiceRoom
+from hunts.models import Hunt
 from puzzles.models import Puzzle, PuzzleActivity
 from puzzles.puzzle_tag import META_COLOR, PuzzleTag, PuzzleTagColor
 
@@ -40,6 +42,7 @@ class ApiTests(CardboardTestCase, APITestCase):
                 "has_drive": bool(self._hunt.settings.google_drive_human_url),
                 "is_admin": True,
                 "puzzle_tags": [],
+                "voice_rooms": [],
                 "create_channel_by_default": self._hunt.settings.create_channel_by_default,
             },
         )
@@ -95,6 +98,7 @@ class ApiTests(CardboardTestCase, APITestCase):
                 "metas": [],
                 "feeders": [],
                 "is_meta": False,
+                "voice_room": None,
                 "created_on": puzzle.created_on.astimezone(
                     timezone.get_current_timezone()
                 ).isoformat(),
@@ -644,6 +648,104 @@ class ApiTests(CardboardTestCase, APITestCase):
             puzzles_by_name["Puzzle B"]["top_editors"],
             [str(self._user)],
         )
+
+
+@override_settings(
+    CHAT_DEFAULT_SERVICE=None,
+    CHAT_SERVICES={},
+)
+class VoiceRoomApiTests(CardboardTestCase, APITestCase):
+    def setUp(self):
+        super().setUp()
+        self.room_a = VoiceRoom.objects.create(
+            hunt=self._hunt,
+            service="DISCORD",
+            name="Room A",
+            channel_id="a",
+            invite_url="https://a.b/a",
+        )
+        self.room_b = VoiceRoom.objects.create(
+            hunt=self._hunt,
+            service="DISCORD",
+            name="Room B",
+            channel_id="b",
+            position=1,
+        )
+        other_hunt = Hunt.objects.create(name="other hunt", url="other.com")
+        self.other_room = VoiceRoom.objects.create(
+            hunt=other_hunt, service="DISCORD", name="Elsewhere", channel_id="c"
+        )
+        self.check_response_status(
+            self.create_puzzle({"name": TEST_NAME, "url": TEST_URL})
+        )
+        self.puzzle = Puzzle.objects.get()
+
+    def test_hunt_lists_its_voice_rooms_only(self):
+        response = self.get_hunt()
+        self.assertEqual(
+            response.data["voice_rooms"],
+            [
+                {"id": self.room_a.pk, "name": "Room A", "invite_url": "https://a.b/a"},
+                {"id": self.room_b.pk, "name": "Room B", "invite_url": ""},
+            ],
+        )
+
+    def test_set_change_and_clear_voice_room(self):
+        response = self.edit_puzzle(self.puzzle.pk, {"voice_room": self.room_a.pk})
+        self.check_response_status(response)
+        self.assertEqual(response.data["voice_room"], self.room_a.pk)
+        self.puzzle.refresh_from_db()
+        self.assertEqual(self.puzzle.voice_room, self.room_a)
+
+        response = self.edit_puzzle(self.puzzle.pk, {"voice_room": self.room_b.pk})
+        self.check_response_status(response)
+        self.puzzle.refresh_from_db()
+        self.assertEqual(self.puzzle.voice_room, self.room_b)
+
+        response = self.client.patch(
+            f"/api/v1/hunts/{self._hunt.pk}/puzzles/{self.puzzle.pk}",
+            {"voice_room": None},
+            format="json",
+        )
+        self.check_response_status(response)
+        self.assertIsNone(response.data["voice_room"])
+        self.puzzle.refresh_from_db()
+        self.assertIsNone(self.puzzle.voice_room)
+
+    def test_reject_voice_room_from_another_hunt(self):
+        response = self.edit_puzzle(self.puzzle.pk, {"voice_room": self.other_room.pk})
+        self.check_response_status(response, status.HTTP_400_BAD_REQUEST)
+        self.puzzle.refresh_from_db()
+        self.assertIsNone(self.puzzle.voice_room)
+
+    def test_reject_unknown_voice_room(self):
+        response = self.edit_puzzle(self.puzzle.pk, {"voice_room": 999999})
+        self.check_response_status(response, status.HTTP_400_BAD_REQUEST)
+
+    def test_other_edits_leave_voice_room_alone(self):
+        self.edit_puzzle(self.puzzle.pk, {"voice_room": self.room_a.pk})
+        self.check_response_status(self.edit_puzzle(self.puzzle.pk, {"notes": "x"}))
+        self.puzzle.refresh_from_db()
+        self.assertEqual(self.puzzle.voice_room, self.room_a)
+
+    @patch("chat.tasks.handle_voice_room_change.delay")
+    def test_change_announces_in_puzzle_channel(self, mock_announce):
+        self.puzzle.chat_room = ChatRoom.objects.create(
+            name=TEST_NAME, service="DISCORD"
+        )
+        self.puzzle.save()
+
+        with self.captureOnCommitCallbacks(execute=True):
+            self.edit_puzzle(self.puzzle.pk, {"voice_room": self.room_a.pk})
+        mock_announce.assert_called_once_with(self.puzzle.pk)
+
+        # Re-sending the same room is not a change.
+        with self.captureOnCommitCallbacks(execute=True):
+            self.edit_puzzle(self.puzzle.pk, {"voice_room": self.room_a.pk})
+        mock_announce.assert_called_once()
+
+        # Detach so tearDown's delete doesn't queue channel cleanup.
+        Puzzle.objects.filter(pk=self.puzzle.pk).update(chat_room=None)
 
 
 @override_settings(

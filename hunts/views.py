@@ -95,6 +95,7 @@ def edit(request, hunt_slug):
         "hunt": hunt,
         "hunt_form": hunt_form,
         "settings_form": settings_form,
+        "voice_rooms": hunt.voice_rooms.all(),
     }
     return render(request, "edit.html", context)
 
@@ -197,6 +198,30 @@ def sync_discord_roles(request, hunt_slug):
 
     messages.success(request, "Discord roles created.")
     return redirect(f"/hunts/{hunt_slug}/edit")
+
+
+@login_required(login_url="/")
+@permission_required_or_403("hunt_admin", (Hunt, "slug", "hunt_slug"))
+def sync_voice_rooms(request, hunt_slug):
+    if request.method != "POST":
+        return HttpResponseForbidden()
+
+    import chat.tasks
+
+    hunt = get_object_or_404(Hunt.objects.select_related("settings"), slug=hunt_slug)
+    if not settings.CHAT_DEFAULT_SERVICE:
+        messages.error(request, "Discord isn't configured, so there's nothing to sync.")
+    elif not hunt.settings.discord_guild_id:
+        messages.error(request, "Set the Discord guild ID before syncing voice rooms.")
+    else:
+        chat.tasks.sync_voice_rooms.delay(hunt.id, settings.CHAT_DEFAULT_SERVICE)
+        messages.success(
+            request,
+            "Syncing voice rooms from the "
+            f'"{hunt.settings.discord_voice_rooms_category}" category. '
+            "Refresh in a few seconds to see them.",
+        )
+    return redirect(reverse("hunts:edit", kwargs={"hunt_slug": hunt_slug}))
 
 
 @permission_required_or_403("hunt_admin", (Hunt, "slug", "hunt_slug"))

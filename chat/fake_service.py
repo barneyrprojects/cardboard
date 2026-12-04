@@ -8,6 +8,10 @@ class FakeChatService(ChatService):
         self.archived_channels = set()
         self.category_to_channel = dict()
         self.messages = set()
+        self.topics = dict()
+        self.renamed_channels = dict()
+        # category name -> [{"id", "name", "position"}], set up by tests
+        self.voice_channels_by_category = dict()
 
     def create_text_channel(self, guild_id, name, *args, **kwargs):
         channel_id = name + "-text"
@@ -53,7 +57,21 @@ class FakeChatService(ChatService):
         self.category_to_channel[category_name].add(channel_id)
 
     def create_channel_url(self, guild_id, channel_id, is_audio=False):
+        if is_audio:
+            return f"https://discord.gg/fake-{channel_id}"
         return ""
 
     def send_message(self, channel_id, msg, embedded_urls={}, pin=False):
         self.messages.add(msg)
+
+    def announce(self, channel_id, msg, embedded_urls={}):
+        self.messages.add(msg)
+
+    def handle_puzzle_rename(self, channel_id, new_name):
+        self.renamed_channels[channel_id] = new_name
+
+    def set_channel_topic(self, channel_id, topic):
+        self.topics[channel_id] = topic
+
+    def list_voice_channels(self, guild_id, category_name):
+        return list(self.voice_channels_by_category.get(category_name.lower(), []))

@@ -5,6 +5,7 @@ export type PuzzleId = number & { readonly __brand: unique symbol };
 export type HuntId = number & { readonly __brand: unique symbol };
 export type AnswerId = number & { readonly __brand: unique symbol };
 export type TagId = number & { readonly __brand: unique symbol };
+export type VoiceRoomId = number & { readonly __brand: unique symbol };
 
 declare global {
   const CURRENT_HUNT_ID: HuntId;
@@ -23,8 +24,16 @@ export type Hunt = {
   has_drive: boolean;
   is_admin: boolean;
   puzzle_tags: PuzzleTag[];
+  voice_rooms: VoiceRoom[];
   create_channel_by_default: boolean;
 };
+
+// A shared Discord voice channel that puzzles can be assigned to.
+export interface VoiceRoom {
+  id: VoiceRoomId;
+  name: string;
+  invite_url: string;
+}
 
 export interface Puzzle {
   id: PuzzleId;
@@ -40,6 +49,7 @@ export interface Puzzle {
   guesses: PuzzleGuess[];
   metas: PuzzleId[];
   feeders: PuzzleId[];
+  voice_room: VoiceRoomId | null;
 
   created_on: string;
   recent_editors: any[];

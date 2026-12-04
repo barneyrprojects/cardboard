@@ -3,7 +3,10 @@ import { useTranslation } from "react-i18next";
 import { Table as BootstrapTable } from "react-bootstrap";
 import { matchSorter } from "match-sorter";
 import { filterRowsBySolveState } from "./solveStateFilter";
-import type { SOLVE_STATE_FILTER_OPTIONS } from "./filterSlice";
+import type {
+  SOLVE_STATE_FILTER_OPTIONS,
+  VoiceRoomFilter,
+} from "./filterSlice";
 
 import AnswerCell from "./AnswerCell";
 import CreationCell from "./CreationCell";
@@ -12,6 +15,7 @@ import NotesCell from "./NotesCell";
 import StatusCell from "./StatusCell";
 import TagCell from "./TagCell";
 import UsersCell from "./UsersCell";
+import VoiceRoomCell from "./VoiceRoomCell";
 import { LinkCell } from "./LinkCell";
 
 import { useStore } from "./store";
@@ -64,11 +68,12 @@ function filterPuzzleRows(
   rows: PuzzleRow[],
   solveState: SOLVE_STATE_FILTER_OPTIONS,
   filterTags: PuzzleTag[],
-  globalFilter: string
+  globalFilter: string,
+  voiceRoomFilter: VoiceRoomFilter
 ): PuzzleRow[] {
   let filteredRows = filterRowsBySolveState(rows, solveState);
 
-  if (filterTags.length > 0 || globalFilter) {
+  if (filterTags.length > 0 || globalFilter || voiceRoomFilter !== "all") {
     let candidateFlatRows = flattenRows(filteredRows);
 
     if (filterTags.length > 0) {
@@ -76,6 +81,13 @@ function filterPuzzleRows(
         filterTags.every((tag) =>
           row.original.tags.some((t) => t.id === tag.id)
         )
+      );
+    }
+
+    if (voiceRoomFilter !== "all") {
+      const wanted = voiceRoomFilter === "none" ? null : voiceRoomFilter;
+      candidateFlatRows = candidateFlatRows.filter(
+        (row) => (row.original.voice_room ?? null) === wanted
       );
     }
 
@@ -184,6 +196,9 @@ const PuzzleTableRowCells = React.memo(
         <UsersCell row={row} />
       </td>
       <td>
+        <VoiceRoomCell row={row} />
+      </td>
+      <td>
         <AnswerCell row={row} />
       </td>
       <td>
@@ -250,6 +265,12 @@ export const PuzzleTable = React.memo(
   }) => {
     const { t, i18n } = useTranslation();
     const filter = useStore((state) => state.filterSlice.filterValue);
+    const voiceRoomFilter = useStore(
+      (state) => state.filterSlice.voiceRoomFilter
+    );
+    const hasVoiceRooms = useStore(
+      (state) => state.huntSlice.hunt.voice_rooms.length > 0
+    );
     const collapsedPuzzles = useStore((state) =>
       state.collapsedPuzzlesSlice.getCollapsedPuzzles(
         CURRENT_HUNT_ID.toString()
@@ -264,9 +285,10 @@ export const PuzzleTable = React.memo(
           tree.rows,
           filterSolved as SOLVE_STATE_FILTER_OPTIONS,
           filterTags,
-          filter
+          filter,
+          voiceRoomFilter
         ),
-      [tree.rows, filterSolved, filterTags, filter]
+      [tree.rows, filterSolved, filterTags, filter, voiceRoomFilter]
     );
 
     const visibleRows = React.useMemo(
@@ -291,7 +313,7 @@ export const PuzzleTable = React.memo(
     };
     const visibleGroupIds = new Set(visibleRows.map(groupOf));
 
-    const headerColSpan = 9;
+    const headerColSpan = 10;
     const language = i18n.resolvedLanguage || "en";
     const rowsList: React.ReactNode[] = [];
     let seenVisibleGroup = false;
@@ -347,6 +369,7 @@ export const PuzzleTable = React.memo(
             <th className="col-2">{t("table-puzzle-tags")}</th>
             <th className="col-2">{t("table-puzzle-notes")}</th>
             <th></th>
+            <th>{hasVoiceRooms ? t("table-puzzle-voice") : ""}</th>
             <th className="col-2">{t("table-puzzle-answer")}</th>
             <th className="col-1">{t("table-puzzle-status")}</th>
             <th className="col-1">{t("table-puzzle-created")}</th>

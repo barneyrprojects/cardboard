@@ -102,7 +102,11 @@ class ChatRoom(SoftDeleteModel):
             )
             update_fields.extend(["text_channel_id", "text_channel_url"])
 
-        if self.audio_channel_id is None:
+        # By default puzzles are text-only and solvers use the hunt's shared
+        # VoiceRooms. Code that touches audio channels already skips when
+        # audio_channel_id is None.
+        wants_audio = self.puzzle.hunt.settings.create_voice_channel_per_puzzle
+        if wants_audio and self.audio_channel_id is None:
             self.audio_channel_id = service.create_audio_channel(
                 self.get_guild_id(), self.name, self._get_audio_category_name()
             )
@@ -111,7 +115,8 @@ class ChatRoom(SoftDeleteModel):
             )
             update_fields.extend(["audio_channel_id", "audio_channel_url"])
 
-        self.save(update_fields=update_fields)
+        if update_fields:
+            self.save(update_fields=update_fields)
 
     def archive_channels(self):
         service = self.get_service()
@@ -251,8 +256,56 @@ class ChatRoom(SoftDeleteModel):
 
     def handle_puzzle_rename(self, new_name):
         service = self.get_service()
-        service.handle_puzzle_rename(self.text_channel_id, new_name)
-        service.handle_puzzle_rename(self.audio_channel_id, new_name)
+        if self.text_channel_id:
+            service.handle_puzzle_rename(self.text_channel_id, new_name)
+        if self.audio_channel_id:
+            service.handle_puzzle_rename(self.audio_channel_id, new_name)
+
+    def set_topic(self, topic):
+        if self.text_channel_id:
+            self.get_service().set_channel_topic(self.text_channel_id, topic)
+
+    def handle_voice_room_change(self, voice_room):
+        """Tells the puzzle's text channel which shared voice room it's in."""
+        if voice_room:
+            link = f" – {voice_room.invite_url}" if voice_room.invite_url else ""
+            self.send_message(f"🔊 Now in **{voice_room.name}**{link}")
+            self.set_topic(f"🔊 {voice_room.name}{link}")
+        else:
+            self.send_message("🔇 No longer assigned to a voice room.")
+            self.set_topic("")
+
+
+class VoiceRoom(models.Model):
+    """A shared Discord voice channel that puzzles can be pointed at.
+
+    Voice rooms are created by hand in Discord (in the hunt's
+    `discord_voice_rooms_category`) and imported with "Sync voice rooms".
+    """
+
+    hunt = models.ForeignKey(
+        "hunts.Hunt", on_delete=models.CASCADE, related_name="voice_rooms"
+    )
+    service = models.CharField(
+        max_length=32,
+        choices=[(service, service) for service in SERVICE_CHOICES],
+        default=_get_default_service,
+    )
+    name = models.CharField(max_length=100)
+    channel_id = models.CharField(max_length=255)
+    invite_url = models.URLField(blank=True)
+    position = models.IntegerField(default=0)
+
+    class Meta:
+        ordering = ["position", "name"]
+        constraints = [
+            models.UniqueConstraint(
+                fields=["hunt", "channel_id"], name="unique_voice_room_per_hunt"
+            ),
+        ]
+
+    def __str__(self):
+        return self.name
 
 
 class ChatRole(models.Model):

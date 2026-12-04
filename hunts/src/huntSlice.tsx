@@ -27,6 +27,7 @@ export const huntSlice: StateCreator<
       // Caution: will be stale if you've added a tag but haven't refreshed the page.
       // TODO: keep this up to date when adding tags
       puzzle_tags: [],
+      voice_rooms: [],
       create_channel_by_default: true,
     } as Hunt,
 

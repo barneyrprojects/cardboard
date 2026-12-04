@@ -12,6 +12,7 @@ CHANNEL_CATEGORY_TYPE = 4
 CHANNEL_TEXT_TYPE = 0
 CHANNEL_VOICE_TYPE = 2
 
+
 class DiscordChatService(ChatService):
     """Discord service proxy.
 
@@ -58,17 +59,17 @@ class DiscordChatService(ChatService):
                 timeout=5,
             )
 
-            response.raise_for_status() 
+            response.raise_for_status()
 
             message_id = response.json()["id"]
 
-            if (pin):
+            if pin:
                 pin_response = requests.put(
                     f"{DISCORD_BASE_API_URL}/channels/{channel_id}/pins/{message_id}",
                     headers=self._headers,
                     timeout=5,
                 )
-                pin_response.raise_for_status() 
+                pin_response.raise_for_status()
 
         except Exception as e:
             print(f"Error sending discord message: {e}")
@@ -285,6 +286,38 @@ class DiscordChatService(ChatService):
             )
         except Exception as e:
             print(f"Error renaming channel: {e}")
+
+    def set_channel_topic(self, channel_id, topic):
+        # Note: Discord only allows ~2 name/topic edits per channel per 10 minutes.
+        try:
+            response = requests.patch(
+                f"{DISCORD_BASE_API_URL}/channels/{channel_id}",
+                headers=self._headers,
+                json={"topic": topic},
+                timeout=5,
+            )
+            response.raise_for_status()
+        except Exception as e:
+            print(f"Error setting channel topic: {e}")
+
+    def list_voice_channels(self, guild_id, category_name):
+        channels = self._get_channels_for_guild(guild_id)
+        if not isinstance(channels, list):
+            return None
+        wanted = (category_name or "").strip().lower()
+        category_ids = {
+            c["id"]
+            for c in channels
+            if c.get("type") == CHANNEL_CATEGORY_TYPE
+            and c.get("name", "").strip().lower() == wanted
+        }
+        voice_channels = [
+            {"id": c["id"], "name": c["name"], "position": c.get("position", 0)}
+            for c in channels
+            if c.get("type") == CHANNEL_VOICE_TYPE
+            and c.get("parent_id") in category_ids
+        ]
+        return sorted(voice_channels, key=lambda c: (c["position"], c["name"]))
 
     def get_all_roles(self, guild_id):
         try:

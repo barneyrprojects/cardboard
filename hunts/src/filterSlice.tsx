@@ -1,8 +1,11 @@
 import { StateCreator } from "zustand";
 import { immer } from "zustand/middleware/immer"; // eslint-disable-line
 
-import { PuzzleTag } from "./types";
+import { PuzzleTag, VoiceRoomId } from "./types";
 import { RootState } from "./store";
+
+// "all": no filtering; "none": puzzles with no voice room; else one room.
+export type VoiceRoomFilter = "all" | "none" | VoiceRoomId;
 
 export enum SOLVE_STATE_FILTER_OPTIONS {
   ALL = 1,
@@ -15,8 +18,10 @@ export interface FilterSlice {
     filterValue: string;
     solveStateFilter: SOLVE_STATE_FILTER_OPTIONS;
     tags: PuzzleTag[];
+    voiceRoomFilter: VoiceRoomFilter;
 
     setFilterValue: (filterValue: string) => void;
+    setVoiceRoomFilter: (voiceRoomFilter: VoiceRoomFilter) => void;
     setSolveStateFilter: (solveStateFilter: SOLVE_STATE_FILTER_OPTIONS) => void;
     toggleFilterTag: (newTag: PuzzleTag) => void;
   };
@@ -32,10 +37,16 @@ export const filterSlice: StateCreator<
     filterValue: "",
     solveStateFilter: SOLVE_STATE_FILTER_OPTIONS.ALL,
     tags: [] as PuzzleTag[],
+    voiceRoomFilter: "all" as VoiceRoomFilter,
 
     setFilterValue: (filterValue: string) => {
       set((state) => {
         state.filterSlice.filterValue = filterValue;
+      });
+    },
+    setVoiceRoomFilter: (voiceRoomFilter: VoiceRoomFilter) => {
+      set((state) => {
+        state.filterSlice.voiceRoomFilter = voiceRoomFilter;
       });
     },
     setSolveStateFilter: (solveStateFilter: SOLVE_STATE_FILTER_OPTIONS) => {

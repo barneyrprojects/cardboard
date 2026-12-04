@@ -86,5 +86,10 @@
   "dark-teal": "深青",
   "sky-blue": "天蓝",
   "blue": "蓝",
-  "indigo": "靛蓝"
+  "indigo": "靛蓝",
+  "filter-voice": "语音：",
+  "table-puzzle-voice": "语音",
+  "voice-room-none": "无语音频道",
+  "voice-room-none-short": "—",
+  "voice-room-choose": "选择语音频道"
 }

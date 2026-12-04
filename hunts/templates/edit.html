@@ -106,9 +106,39 @@
                     {% for field in settings_form.discord_fields %}
                         {% include "_settings_field.html" with field=field %}
                     {% endfor %}
+
+                    <div class="d-flex align-items-center gap-2 mt-2 mb-1">
+                        <span class="fw-semibold small me-auto">Voice rooms</span>
+                        <button
+                            type="submit"
+                            class="btn btn-sm btn-outline-secondary"
+                            form="sync_voice_rooms"
+                            data-bs-toggle="popover"
+                            data-bs-trigger="hover focus"
+                            data-bs-placement="left"
+                            data-bs-content="Import the voice channels in the voice rooms category of your Discord server (save settings first)."
+                        >Sync voice rooms from Discord</button>
+                    </div>
+                    {% if voice_rooms %}
+                        <ul class="list-unstyled small mb-0">
+                        {% for room in voice_rooms %}
+                            <li>🔊 {% if room.invite_url %}<a href="{{ room.invite_url }}" target="_blank" rel="noopener">{{ room.name }}</a>{% else %}{{ room.name }}{% endif %}
+                                <span class="text-body-secondary">({{ room.puzzles.count }} puzzle{{ room.puzzles.count|pluralize }})</span></li>
+                        {% endfor %}
+                        </ul>
+                    {% else %}
+                        <div class="small text-body-secondary">
+                            No voice rooms yet. Create voice channels in the
+                            "{{ hunt.settings.discord_voice_rooms_category }}" category in Discord, then sync.
+                        </div>
+                    {% endif %}
                 </div>
             </div>
         </div>
+    </form>
+    {# Outside the settings form: HTML doesn't allow nested forms. #}
+    <form id="sync_voice_rooms" action="{% url 'hunts:sync_voice_rooms' hunt.slug %}" method="post">
+        {% csrf_token %}
     </form>
 </div>
 {% endblock %}

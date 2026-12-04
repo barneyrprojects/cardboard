@@ -1,7 +1,9 @@
 from datetime import timedelta
+from unittest.mock import patch
 
-from django.test import TestCase
+from django.test import TestCase, override_settings
 from django.utils import timezone
+from guardian.shortcuts import assign_perm
 
 from accounts.models import Puzzler
 from answers.models import Answer
@@ -327,3 +329,45 @@ class HuntSlugTests(TestCase):
     def test_explicit_slug_is_kept(self):
         hunt = Hunt.objects.create(name="Whatever", url="w.test", slug="custom")
         self.assertEqual(hunt.slug, "custom")
+
+
+class TestVoiceRoomSettings(TestCase):
+    def setUp(self):
+        self._user = Puzzler.objects.create_user(
+            username="vr", email="vr@ing.com", password="testingpwd"
+        )
+        self.client.login(username="vr", password="testingpwd")
+        self.hunt = Hunt.objects.create(name="voice hunt", url="v.com")
+        assign_perm("hunt_access", self._user, self.hunt)
+        self.sync_url = f"/hunts/{self.hunt.slug}/sync-voice-rooms"
+
+    def _make_admin(self):
+        assign_perm("hunt_admin", self._user, self.hunt)
+
+    def test_edit_page_shows_voice_settings(self):
+        self._make_admin()
+        response = self.client.get(f"/hunts/{self.hunt.slug}/edit")
+        self.assertContains(response, "create_voice_channel_per_puzzle")
+        self.assertContains(response, "discord_voice_rooms_category")
+        self.assertContains(response, "Sync voice rooms from Discord")
+
+    def test_sync_voice_rooms_requires_admin(self):
+        response = self.client.post(self.sync_url)
+        self.assertEqual(response.status_code, 403)
+
+    @patch("chat.tasks.sync_voice_rooms.delay")
+    def test_sync_voice_rooms_queues_task(self, mock_sync):
+        self._make_admin()
+        self.hunt.settings.discord_guild_id = "guild"
+        self.hunt.settings.save()
+        with override_settings(CHAT_DEFAULT_SERVICE="DISCORD"):
+            response = self.client.post(self.sync_url)
+        self.assertEqual(response.status_code, 302)
+        mock_sync.assert_called_once_with(self.hunt.id, "DISCORD")
+
+    @patch("chat.tasks.sync_voice_rooms.delay")
+    def test_sync_voice_rooms_needs_guild(self, mock_sync):
+        self._make_admin()
+        with override_settings(CHAT_DEFAULT_SERVICE="DISCORD"):
+            self.client.post(self.sync_url)
+        mock_sync.assert_not_called()
