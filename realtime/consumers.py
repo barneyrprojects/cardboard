@@ -6,6 +6,7 @@ from channels.db import database_sync_to_async
 from channels.generic.websocket import AsyncJsonWebsocketConsumer
 
 from chat import voice_presence
+from chat.announcements import announcements_group
 from chat.mirror import chat_group
 from hunts.models import Hunt
 from puzzles.models import Puzzle
@@ -66,6 +67,15 @@ class VoiceOccupancyMixin:
     async def voice_occupancy(self, event):
         await self.send_json({"type": "voice_occupancy", "channels": event["channels"]})
 
+    async def announcement_update(self, event):
+        await self.send_json(
+            {
+                "type": "announcement",
+                "announcement": event["announcement"],
+                "is_new": event["is_new"],
+            }
+        )
+
 
 class PuzzleConsumer(VoiceOccupancyMixin, AsyncJsonWebsocketConsumer):
     """
@@ -96,6 +106,7 @@ class PuzzleConsumer(VoiceOccupancyMixin, AsyncJsonWebsocketConsumer):
             presence.puzzle_group(self.puzzle_id),
             chat_group(self.puzzle_id),
             voice_presence.voice_group(self.hunt_id),
+            announcements_group(self.hunt_id),
         ]
         for group in self.groups_joined:
             await self.channel_layer.group_add(group, self.channel_name)
@@ -172,6 +183,7 @@ class HuntConsumer(VoiceOccupancyMixin, AsyncJsonWebsocketConsumer):
         self.groups_joined = [
             presence.hunt_group(self.hunt_id),
             voice_presence.voice_group(self.hunt_id),
+            announcements_group(self.hunt_id),
         ]
         for group in self.groups_joined:
             await self.channel_layer.group_add(group, self.channel_name)

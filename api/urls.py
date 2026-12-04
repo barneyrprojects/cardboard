@@ -59,6 +59,11 @@ urlpatterns = [
     path("v1/hunts/<int:hunt_id>", hunt_detail, name="hunt_detail"),
     path("v1/hunts/<int:hunt_id>/puzzles", puzzle_list, name="puzzle_list"),
     path(
+        "v1/hunts/<int:hunt_id>/announcements",
+        views.HuntAnnouncementsView.as_view(),
+        name="hunt_announcements",
+    ),
+    path(
         "v1/hunts/<int:hunt_id>/puzzles/<int:pk>", puzzle_detail, name="puzzle_detail"
     ),
     path(

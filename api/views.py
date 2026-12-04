@@ -15,7 +15,7 @@ from rest_framework.views import APIView
 import chat.tasks
 import google_api_lib.tasks
 from answers.models import Answer
-from chat import mirror
+from chat import announcements, mirror
 from chat.models import ChatRoom
 from hunts.models import Hunt
 from puzzles.models import Puzzle, PuzzleModelError, is_ancestor
@@ -610,3 +610,43 @@ class PuzzleChatView(APIView):
         message = mirror.create_outgoing(puzzle, request.user, content, nonce)
         transaction.on_commit(lambda: chat.tasks.send_chat_message.delay(message.id))
         return Response(mirror.serialize(message), status=201)
+
+
+class HuntAnnouncementsView(APIView):
+    """The team's announcements (mirrored from Discord). GET lists recent ones
+    with this user's read position; POST {"up_to_id"} marks them read."""
+
+    permission_classes = [IsAuthenticated, HuntAccessPermission]
+    LIMIT = 50
+
+    def get(self, request, hunt_id=None):
+        hunt = get_object_or_404(Hunt.objects.select_related("settings"), pk=hunt_id)
+        try:
+            announcements.backfill(hunt)
+        except Exception:
+            logger.exception("Announcements backfill failed for hunt %s", hunt_id)
+        announcements.mark_existing_read(request.user, hunt)
+        items = list(
+            hunt.announcements.filter(deleted_at__isnull=True).order_by(
+                "-created_at", "-id"
+            )[: self.LIMIT]
+        )
+        return Response(
+            {
+                "announcements": [announcements.serialize(a) for a in items],
+                "last_read_id": announcements.last_read_id(request.user, hunt),
+                "channel_configured": bool(
+                    hunt.settings.discord_team_announcements_channel_id
+                ),
+            }
+        )
+
+    def post(self, request, hunt_id=None):
+        hunt = get_object_or_404(Hunt, pk=hunt_id)
+        try:
+            up_to_id = int(request.data.get("up_to_id"))
+        except (TypeError, ValueError):
+            return Response({"detail": "up_to_id must be a number."}, status=400)
+        return Response(
+            {"last_read_id": announcements.mark_read(request.user, hunt, up_to_id)}
+        )

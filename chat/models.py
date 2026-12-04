@@ -442,3 +442,54 @@ class ChatMessage(models.Model):
 @receiver(models.signals.pre_delete, sender=ChatRoom)
 def delete_chat_room_channels(sender, instance, using, **kwargs):
     instance.delete_channels()
+
+
+class Announcement(models.Model):
+    """A post in the team's Discord announcements channel, mirrored into
+    Cardboard (see chat.announcements)."""
+
+    hunt = models.ForeignKey(
+        "hunts.Hunt", on_delete=models.CASCADE, related_name="announcements"
+    )
+    discord_message_id = models.CharField(max_length=32)
+    author_name = models.CharField(max_length=100)
+    author_avatar_url = models.URLField(max_length=500, blank=True, default="")
+    content = models.TextField(blank=True, default="")
+    attachments = models.JSONField(default=list, blank=True)
+    embeds = models.JSONField(default=list, blank=True)
+    mentions = models.JSONField(default=dict, blank=True)
+    created_at = models.DateTimeField()
+    edited_at = models.DateTimeField(null=True, blank=True)
+    deleted_at = models.DateTimeField(null=True, blank=True)
+
+    class Meta:
+        ordering = ["-created_at", "-id"]
+        constraints = [
+            models.UniqueConstraint(
+                fields=["hunt", "discord_message_id"],
+                name="unique_announcement_per_hunt",
+            ),
+        ]
+
+    def __str__(self):
+        return f"{self.author_name}: {self.content[:40]}"
+
+
+class AnnouncementReadMarker(models.Model):
+    """How far a user has read a hunt's announcements: everything up to and
+    including `last_read_id` (an Announcement id) has been seen."""
+
+    user = models.ForeignKey(
+        settings.AUTH_USER_MODEL,
+        on_delete=models.CASCADE,
+        related_name="announcement_read_markers",
+    )
+    hunt = models.ForeignKey("hunts.Hunt", on_delete=models.CASCADE)
+    last_read_id = models.BigIntegerField(default=0)
+
+    class Meta:
+        constraints = [
+            models.UniqueConstraint(
+                fields=["user", "hunt"], name="unique_announcement_marker"
+            ),
+        ]

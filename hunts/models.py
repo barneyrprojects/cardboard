@@ -288,10 +288,19 @@ class HuntSettings(models.Model):
     discord_puzzle_announcements_channel_id = models.CharField(
         max_length=128,
         blank=True,
-        verbose_name="Discord announcements channel ID",
+        verbose_name="Discord puzzle announcements channel ID",
         help_text="""The id of the Discord channel to make puzzle announcements in.
         This channel can get noisy and is recommended to be its own separate channel.
         This ID can be found by enabling Developer Mode in Discord and right-clicking on the channel""",
+    )
+
+    discord_team_announcements_channel_id = models.CharField(
+        max_length=128,
+        blank=True,
+        verbose_name="Discord team announcements channel ID",
+        help_text="""The id of your team's announcements channel. Everything posted there
+        shows up under the bell in Cardboard's header, and pops up for everyone on the site.
+        (Right-click the channel with Developer Mode on, then Copy Channel ID.)""",
     )
 
     discord_metas_category = models.CharField(

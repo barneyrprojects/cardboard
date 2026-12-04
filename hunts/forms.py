@@ -124,6 +124,7 @@ class HuntSettingsForm(forms.ModelForm):
         "discord_voice_rooms_category",
         "discord_guild_id",
         "discord_puzzle_announcements_channel_id",
+        "discord_team_announcements_channel_id",
         "discord_metas_category",
         "discord_unassigned_text_category",
         "discord_unassigned_voice_category",

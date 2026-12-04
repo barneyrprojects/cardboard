@@ -11,7 +11,7 @@ from django.test import TransactionTestCase, override_settings
 from guardian.shortcuts import assign_perm
 
 from accounts.models import Puzzler
-from chat import mirror, voice_presence
+from chat import announcements, mirror, voice_presence
 from chat.fake_service import FakeChatService
 from chat.models import ChatRoom
 from hunts.models import Hunt
@@ -369,6 +369,46 @@ class ChatFanOutTests(PresenceTestBase):
             for comm in (dashboard, page):
                 update = await self.next_of_type(comm, "voice_occupancy")
                 self.assertEqual(update["channels"], {"v-1": ["Robin", "Sam"]})
+                await comm.disconnect()
+
+        async_to_sync(run)()
+
+    def test_announcement_reaches_dashboards_and_puzzle_pages(self):
+        self.hunt.settings.discord_team_announcements_channel_id = "ann-1"
+        self.hunt.settings.save()
+
+        async def run():
+            dashboard = self.hunt_socket(self.alice)
+            page = self.puzzle_socket(self.bob)
+            outsider = self.communicator(f"/ws/hunts/{self.other_hunt.pk}/", self.eve)
+            for comm in (dashboard, page, outsider):
+                self.assertTrue((await comm.connect())[0])
+
+            await database_sync_to_async(announcements.record_post)(
+                {
+                    "id": "a-1",
+                    "channel_id": "ann-1",
+                    "content": "Lunch is here",
+                    "timestamp": "2026-12-04T12:00:00+00:00",
+                    "author": {"id": "5", "username": "captain"},
+                }
+            )
+            for comm in (dashboard, page):
+                message = await self.next_of_type(comm, "announcement")
+                self.assertTrue(message["is_new"])
+                self.assertEqual(message["announcement"]["content"], "Lunch is here")
+
+            await database_sync_to_async(announcements.record_delete)("a-1")
+            message = await self.next_of_type(dashboard, "announcement")
+            self.assertFalse(message["is_new"])
+            self.assertTrue(message["announcement"]["deleted"])
+
+            # Another hunt's pages hear nothing.
+            while not await outsider.receive_nothing(timeout=0.3):
+                self.assertNotEqual(
+                    (await outsider.receive_json_from())["type"], "announcement"
+                )
+            for comm in (dashboard, page, outsider):
                 await comm.disconnect()
 
         async_to_sync(run)()

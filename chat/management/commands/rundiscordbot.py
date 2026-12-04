@@ -16,7 +16,7 @@ from django.core.management.base import BaseCommand
 from django.db import close_old_connections
 from django.db.models import Q
 
-from chat import mirror, voice_presence
+from chat import announcements, mirror, voice_presence
 from hunts.models import Hunt
 from puzzles.models import Puzzle
 from puzzles.puzzle_tag import PuzzleTag
@@ -259,9 +259,25 @@ def message_to_dict(message):
     }
 
 
-record_message = db(mirror.record_discord_message)
-record_edit = db(mirror.record_discord_edit)
-record_delete = db(mirror.record_discord_delete)
+def record_any_message(data):
+    """A post in a puzzle channel or a team announcements channel."""
+    mirror.record_discord_message(data)
+    announcements.record_post(data)
+
+
+def record_any_edit(data):
+    mirror.record_discord_edit(data)
+    announcements.record_edit(data)
+
+
+def record_any_delete(message_id):
+    mirror.record_discord_delete(message_id)
+    announcements.record_delete(message_id)
+
+
+record_message = db(record_any_message)
+record_edit = db(record_any_edit)
+record_delete = db(record_any_delete)
 sync_pins = db(mirror.sync_pins)
 publish_voice = db(voice_presence.publish)
 
