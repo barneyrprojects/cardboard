@@ -11,7 +11,7 @@ import { LanguageSelector } from "./LanguageSelector";
 import GlobalFilter from "./GlobalFilter";
 import { SolvedStateFilter } from "./solveStateFilter";
 import { VoiceRoomFilterDropdown } from "./VoiceRoomCell";
-import { IconPlus, IconUser } from "@tabler/icons";
+import { IconPlus, IconTool, IconUser } from "@tabler/icons";
 import { AnnouncementsBell } from "./Announcements";
 import { useStore } from "./store";
 import type { HuntId } from "./types";
@@ -256,6 +256,25 @@ export const SiteHeader = ({
                   </div>
                 ) : null}
                 <div className="text-nowrap">{driveRedirect}</div>
+                <OverlayTrigger
+                  placement="bottom"
+                  overlay={
+                    <Tooltip id="tooltip-tools">
+                      {t("tools-and-references")}
+                    </Tooltip>
+                  }
+                >
+                  <a
+                    className="btn btn-sm"
+                    href="/tools"
+                    // From a puzzle, open alongside so the sheet stays put.
+                    target={variant === "puzzle" ? "_blank" : undefined}
+                    rel="noopener noreferrer"
+                    aria-label={t("tools-and-references")}
+                  >
+                    <IconTool size={22} />
+                  </a>
+                </OverlayTrigger>
                 <AnnouncementsBell huntId={hunt.id ?? huntId ?? null} />
                 <AccountMenu />
               </div>

@@ -150,6 +150,17 @@ body > .cb-footer {
   --bs-navbar-padding-x: 0 !important;
 }
 
+/* Every page's header is as tall as the classic one on Tools and
+   References (its 48px logo plus padding), so pages don't jump. */
+:root {
+  --cb-nav-height: 75px;
+}
+
+.navbar.cb-site-nav,
+.navbar.cb-masthead {
+  min-height: var(--cb-nav-height);
+}
+
 .cb-filter-dd-toggle {
   border: none;
   background-color: transparent;
