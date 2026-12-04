@@ -79,6 +79,88 @@ class TestLogout(TestCase):
         self.assertNotContains(response, 'href="%s"' % reverse("logout"))
 
 
+class TestRedisConnectionBudget(TestCase):
+    """Every Redis client is capped and named (see settings.py)."""
+
+    def test_clients_are_named_and_capped(self):
+        from django.conf import settings
+
+        prefix = settings.REDIS_CLIENT_NAME_PREFIX
+        self.assertTrue(prefix.startswith("cb:"))
+        cache_options = settings.CACHES["default"]["OPTIONS"]
+        self.assertEqual(cache_options["client_name"], f"{prefix}:cache")
+        self.assertEqual(
+            cache_options["pool_class"],
+            "cardboard.redis_pools.SharedBlockingConnectionPool",
+        )
+        self.assertEqual(cache_options["max_connections"], 1)
+        self.assertEqual(
+            settings.CELERY_BROKER_TRANSPORT_OPTIONS["client_name"], f"{prefix}:celery"
+        )
+        [host] = settings.CHANNEL_LAYERS["default"]["CONFIG"]["hosts"]
+        self.assertEqual(host["client_name"], f"{prefix}:channels")
+        self.assertNotIn("socket_timeout", host)  # the subscriber waits on reads
+        self.assertEqual(settings.CELERY_WORKER_CONCURRENCY, 2)
+        self.assertFalse(settings.CELERY_WORKER_ENABLE_REMOTE_CONTROL)
+        self.assertEqual(settings.CELERY_BROKER_POOL_LIMIT, 1)
+
+    def test_cache_backends_in_every_thread_share_one_pool(self):
+        # Django makes a cache backend per thread; they must not each open
+        # their own connections.
+        import threading
+
+        from django.core.cache import caches
+
+        pools = []
+
+        def use_cache():
+            cache = caches["default"]
+            cache.get("pool-sharing-test")
+            pools.append(cache._cache._get_connection_pool(write=True))
+
+        threads = [threading.Thread(target=use_cache) for _ in range(4)]
+        for t in threads:
+            t.start()
+        for t in threads:
+            t.join()
+        use_cache()
+        self.assertEqual(len(pools), 5)
+        self.assertEqual(len({id(p) for p in pools}), 1)
+        self.assertEqual(pools[0].max_connections, 1)
+
+    def test_summarize_groups_by_process_and_name(self):
+        from hunts.management.commands.redis_connection_report import summarize
+
+        rows = [
+            {"name": "cb:web.1:cache", "cmd": "get"},
+            {"name": "cb:web.1:channels", "cmd": "subscribe"},
+            {"name": "cb:web.1:channels", "cmd": "publish"},
+            {"name": "cb:worker.1:celery", "cmd": "brpop"},
+            {"name": "", "cmd": "ping"},
+            {"name": "cb:run.1:report", "cmd": "client|list"},
+        ]
+        total, by_process, by_name = summarize(rows, own_name="cb:run.1:report")
+        self.assertEqual(total, 5)
+        self.assertEqual(by_process["web.1"], 3)
+        self.assertEqual(by_process["worker.1"], 1)
+        self.assertEqual(len(by_name["cb:web.1:channels"]), 2)
+        self.assertEqual(len(by_name["(unnamed)"]), 1)
+
+    def test_report_against_redis_shows_named_cache_connection(self):
+        # Uses the real Redis, as the realtime tests do.
+        from io import StringIO
+
+        from django.conf import settings
+        from django.core.cache import cache
+        from django.core.management import call_command
+
+        cache.set("redis-report-test", 1, 5)
+        out = StringIO()
+        call_command("redis_connection_report", stdout=out)
+        self.assertIn("Redis connections", out.getvalue())
+        self.assertIn(f"{settings.REDIS_CLIENT_NAME_PREFIX}:cache", out.getvalue())
+
+
 class TestTaskPriority(TestCase):
     def testHighPriorityIsConsumedFirstOnRedis(self):
         # kombu's Redis transport stores each priority in its own list and

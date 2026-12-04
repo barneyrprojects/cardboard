@@ -151,6 +151,26 @@ class PuzzleSocketAccessTests(PresenceTestBase):
         async_to_sync(run)()
 
 
+class PresenceRedisClientTests(PresenceTestBase):
+    def test_named_capped_blocking_pool(self):
+        from django.conf import settings
+        from redis.asyncio import BlockingConnectionPool
+
+        async def run():
+            r = presence.redis_client()
+            pool = r.connection_pool
+            self.assertIsInstance(pool, BlockingConnectionPool)
+            self.assertEqual(pool.max_connections, 1)
+            self.assertEqual(
+                await r.client_getname(),
+                f"{settings.REDIS_CLIENT_NAME_PREFIX}:presence",
+            )
+            await r.aclose()
+            presence._clients.clear()
+
+        async_to_sync(run)()
+
+
 class PresenceCountTests(PresenceTestBase):
     def test_open_second_user_then_disconnect(self):
         async def run():

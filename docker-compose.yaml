@@ -46,6 +46,7 @@ services:
     environment:
       - DATABASE_URL=postgres://cardboard_user:cardboard_password@db/cardboard
       - REDIS_URL=redis://redis:6379
+      - CARDBOARD_PROCESS=web  # names its Redis clients
       - DJANGO_SUPERUSER_PASSWORD=burrito
     env_file:
       - ./.env
@@ -64,6 +65,7 @@ services:
     environment:
       - DATABASE_URL=postgres://cardboard_user:cardboard_password@db/cardboard
       - REDIS_URL=redis://redis:6379
+      - CARDBOARD_PROCESS=worker  # names its Redis clients
     env_file:
       - ./.env
     depends_on:
@@ -82,6 +84,7 @@ services:
     environment:
       - DATABASE_URL=postgres://cardboard_user:cardboard_password@db/cardboard
       - REDIS_URL=redis://redis:6379
+      - CARDBOARD_PROCESS=bot  # names its Redis clients
       - PYTHONUNBUFFERED=1
     env_file:
       - ./.env

@@ -24,9 +24,10 @@ most once per PRESENCE_BROADCAST_INTERVAL_MS per hunt across all processes:
 the first change takes the throttle key and broadcasts; later ones mark the
 puzzle dirty, and the process schedules one flush for when the key expires.
 
-Redis connections: each web process keeps one small async pool
-(PRESENCE_REDIS_MAX_CONNECTIONS, default 4) per event loop, on top of the
-channel layer's own connections. See settings.py for the totals.
+Redis connections: each web process keeps one small blocking async pool
+(PRESENCE_REDIS_MAX_CONNECTIONS, default 1) per event loop, on top of the
+channel layer's own connections. See "Redis connection budget" in
+settings.py for the totals.
 """
 
 import asyncio
@@ -93,12 +94,20 @@ def redis_client():
     if client is None:
         url = _setting("PRESENCE_REDIS_URL", None) or settings.REDIS_URL
         kwargs = {
-            "max_connections": _setting("PRESENCE_REDIS_MAX_CONNECTIONS", 4),
+            "max_connections": _setting("PRESENCE_REDIS_MAX_CONNECTIONS", 1),
+            # Wait for a free connection rather than open more than the cap.
+            "timeout": 10,
             "decode_responses": True,
+            "client_name": f"{_setting('REDIS_CLIENT_NAME_PREFIX', 'cb')}:presence",
+            "health_check_interval": _setting("REDIS_HEALTH_CHECK_INTERVAL", 30),
+            "socket_connect_timeout": _setting("REDIS_CONNECT_TIMEOUT", 5),
+            "socket_timeout": 10,
         }
         if url.startswith("rediss"):
             kwargs["ssl_cert_reqs"] = None
-        client = aioredis.Redis.from_url(url, **kwargs)
+        pool = aioredis.BlockingConnectionPool.from_url(url, **kwargs)
+        # from_pool: the client owns the pool, so aclose() closes it too.
+        client = aioredis.Redis.from_pool(pool)
         # Forget clients of loops that have gone away (e.g. between tests).
         for old in [l for l in _clients if l.is_closed()]:
             del _clients[old]
