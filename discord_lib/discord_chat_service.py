@@ -319,6 +319,16 @@ class DiscordChatService(ChatService):
         ]
         return sorted(voice_channels, key=lambda c: (c["position"], c["name"]))
 
+    def list_category_names(self, guild_id):
+        channels = self._get_channels_for_guild(guild_id)
+        if not isinstance(channels, list):
+            return None
+        return sorted(
+            c.get("name", "")
+            for c in channels
+            if c.get("type") == CHANNEL_CATEGORY_TYPE
+        )
+
     def get_all_roles(self, guild_id):
         try:
             response = requests.get(
