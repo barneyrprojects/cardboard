@@ -55,7 +55,7 @@ class ChatService:
     def unarchive_voice_channel(self, guild_id, channel_id, *args, **kwargs):
         raise NotImplementedError
 
-    def send_message(self, channel_id, msg, embedded_urls={}):
+    def send_message(self, channel_id, msg, embedded_urls={}, pin=False):
         raise NotImplementedError
 
     def announce(self, channel_id, msg, embedded_urls={}):
