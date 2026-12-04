@@ -1,11 +1,11 @@
 from django.contrib.auth import get_user_model
 from django.db import models
 from django.db.models import Q
-from django.dispatch import receiver
+from django_softdelete.models import SoftDeleteModel
 
 from answers.models import Answer
 
-from .puzzle_tag import PuzzleTag, PuzzleTagColor
+from .puzzle_tag import PuzzleTag
 
 
 class PuzzleModelError(Exception):
@@ -25,7 +25,7 @@ class InvalidMetaPuzzleError(PuzzleModelError):
     metas)."""
 
 
-class Puzzle(models.Model):
+class Puzzle(SoftDeleteModel):
     name = models.CharField(max_length=80)
     hunt = models.ForeignKey(
         "hunts.Hunt", on_delete=models.CASCADE, related_name="puzzles"
@@ -38,20 +38,30 @@ class Puzzle(models.Model):
     notes = models.TextField(default="", blank=True)
     sheet = models.URLField(default=None, unique=True, null=True, blank=True)
 
+    NEW = "NEW"  # Nobody has started on it yet
     SOLVING = "SOLVING"
     PENDING = "PENDING"  # Only supported when answer_queue_enabled is True
     SOLVED = "SOLVED"
     STUCK = "STUCK"
     EXTRACTION = "EXTRACTION"
-    ALL_STATUSES = [SOLVING, PENDING, SOLVED, STUCK, EXTRACTION]
-    # Users should only be able to change status to one of these 3.
-    VISIBLE_STATUS_CHOICES = [SOLVING, STUCK, EXTRACTION]
+    ALL_STATUSES = [NEW, SOLVING, PENDING, SOLVED, STUCK, EXTRACTION]
+    # Users can set these directly. SOLVED and PENDING follow from answers.
+    VISIBLE_STATUS_CHOICES = [NEW, SOLVING, STUCK, EXTRACTION]
+    UNSOLVED_STATUSES = [NEW, SOLVING, PENDING, STUCK, EXTRACTION]
 
     status = models.CharField(
         max_length=10,
         choices=[(status, status) for status in ALL_STATUSES],
-        default=SOLVING,
+        default=NEW,
     )
+
+    class Priority(models.IntegerChoices):
+        LOW = 1, "Low"
+        MEDIUM = 2, "Medium"
+        HIGH = 3, "High"
+        URGENT = 4, "Urgent"
+
+    priority = models.IntegerField(choices=Priority.choices, default=Priority.MEDIUM)
 
     # Deprecated. Use guesses instead (see answers/models.py) which points to an Answer
     # object.
@@ -77,14 +87,27 @@ class Puzzle(models.Model):
         "chat.ChatRoom", on_delete=models.SET_NULL, null=True, blank=True
     )
 
+    voice_room = models.ForeignKey(
+        "chat.VoiceRoom",
+        on_delete=models.SET_NULL,
+        null=True,
+        blank=True,
+        related_name="puzzles",
+    )
+
     discord_channel_id = models.CharField(
         max_length=50, unique=True, blank=True, null=True
     )
 
     class Meta:
         constraints = [
+            # deleted_at allows you to reuse the name of a deleted puzzle
+            # nulls_distinct=False is needed to enforce that two puzzles
+            # don't have the same name.
             models.UniqueConstraint(
-                fields=["name", "hunt"], name="unique_names_per_hunt"
+                fields=["name", "hunt", "deleted_at"],
+                name="unique_names_per_hunt",
+                nulls_distinct=False,
             ),
         ]
 
@@ -137,6 +160,10 @@ class Puzzle(models.Model):
 
         self.save()
 
+    def get_hunt(self):
+        """The hunt this object belongs to."""
+        return self.hunt
+
     def set_answer(self, answer):
         self.answer = answer
         self.status = Puzzle.SOLVED
@@ -176,6 +203,16 @@ class Puzzle(models.Model):
             [answer.text for answer in self.guesses.filter(status=Answer.CORRECT)]
         )
 
+    def sheet_title(self):
+        """The title this puzzle's sheet should have, given its current state."""
+        if self.is_deleted:
+            return f"[DELETED] {self.name}"
+        if self.is_solved():
+            solve_label = "BACKSOLVED" if self.is_backsolved() else "SOLVED"
+            answers = ", ".join(self.correct_answers())
+            return f"[{solve_label}: {answers}] {self.name}"
+        return self.name
+
     def create_field_url_map(self):
         """
         Creates dictionary mapping text -> url for all relevant urls if they exist.
@@ -195,7 +232,9 @@ class Puzzle(models.Model):
     def is_backsolved(self):
         return (
             self.is_solved()
-            and self.tags.filter(name=PuzzleTag.BACKSOLVED, hunt=self.hunt).exists()
+            and self.tags.filter(
+                name__iexact=PuzzleTag.BACKSOLVED, hunt=self.hunt
+            ).exists()
         )
 
     def is_freebie(self):
@@ -210,10 +249,10 @@ class Puzzle(models.Model):
         return name[:max_allowed_length]
 
 
-@receiver(models.signals.post_delete, sender=Puzzle)
-def delete_chat_room(sender, instance, using, **kwargs):
-    if instance.chat_room:
-        instance.chat_room.delete()
+# used for deleted puzzles admin
+class DeletedPuzzle(Puzzle):
+    class Meta:
+        proxy = True
 
 
 # Used for cycle detection before adding an edge from potential ancestor to child.
@@ -229,7 +268,7 @@ def is_ancestor(potential_ancestor, child):
     return False
 
 
-class PuzzleActivity(models.Model):
+class PuzzleActivity(SoftDeleteModel):
     user = models.ForeignKey(get_user_model(), on_delete=models.CASCADE)
     puzzle = models.ForeignKey(Puzzle, on_delete=models.CASCADE)
     last_edit_time = models.DateTimeField()

@@ -1,7 +1,8 @@
 from django.db import models
+from django_softdelete.models import SoftDeleteModel
 
 
-class Answer(models.Model):
+class Answer(SoftDeleteModel):
     text = models.CharField(max_length=128)
     puzzle = models.ForeignKey(
         "puzzles.Puzzle", on_delete=models.CASCADE, related_name="guesses"
@@ -28,6 +29,10 @@ class Answer(models.Model):
 
     def __str__(self):
         return '{}: "{}" ({})'.format(self.puzzle.name, self.text, self.status)
+
+    def get_hunt(self):
+        """The hunt this object belongs to."""
+        return self.puzzle.hunt
 
     def set_status(self, status):
         self.status = status

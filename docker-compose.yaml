@@ -1,19 +1,43 @@
-version: '3.8'
-
 services:
   db:
-    image: postgres:13.1-alpine
+    image: pgautoupgrade/pgautoupgrade:18-alpine
     volumes:
       - postgres_data:/var/lib/postgresql/data
     environment:
       - POSTGRES_USER=cardboard_user
       - POSTGRES_PASSWORD=cardboard_password
       - POSTGRES_DB=cardboard
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U cardboard_user -d cardboard"]
+      interval: 5s
+      timeout: 5s
+      retries: 12
   redis:
     image: redis:alpine
+  # Runs to completion before web and celery start, so neither can reach a
+  # database whose tables do not exist yet.
+  migrate:
+    build: .
+    command: python manage.py migrate
+    volumes:
+      - .:/usr/src/cardboard/:Z
+    environment:
+      - DATABASE_URL=postgres://cardboard_user:cardboard_password@db/cardboard
+      - REDIS_URL=redis://redis:6379
+    env_file:
+      - ./.env
+    depends_on:
+      db:
+        condition: service_healthy
   web:
     build: .
-    command: python manage.py runserver 0.0.0.0:8000
+    # ASGI so the dev server also serves websockets (/ws/...). --reload
+    # restarts on Python changes, like runserver did.
+    command: >-
+      uvicorn cardboard.asgi:application --host 0.0.0.0 --port 8000
+      --reload --reload-dir accounts --reload-dir answers --reload-dir api
+      --reload-dir cardboard --reload-dir chat --reload-dir google_api_lib
+      --reload-dir hunts --reload-dir puzzles --reload-dir realtime
     volumes:
       - .:/usr/src/cardboard/:Z
       - /usr/src/cardboard/node_modules
@@ -28,8 +52,10 @@ services:
     entrypoint:
       - ./docker-entrypoint.sh
     depends_on:
-      - db
-      - redis
+      migrate:
+        condition: service_completed_successfully
+      redis:
+        condition: service_started
   celery:
     build: .
     command: python manage.py celery_worker
@@ -41,8 +67,29 @@ services:
     env_file:
       - ./.env
     depends_on:
-      - db
-      - redis
+      migrate:
+        condition: service_completed_successfully
+      redis:
+        condition: service_started
+  # The Discord bot: !puzzles commands, chat mirroring and voice occupancy.
+  # Exits straight away (and keeps restarting) if DISCORD_API_TOKEN is unset.
+  bot:
+    build: .
+    command: python manage.py rundiscordbot
+    restart: on-failure
+    volumes:
+      - .:/usr/src/cardboard/:Z
+    environment:
+      - DATABASE_URL=postgres://cardboard_user:cardboard_password@db/cardboard
+      - REDIS_URL=redis://redis:6379
+      - PYTHONUNBUFFERED=1
+    env_file:
+      - ./.env
+    depends_on:
+      migrate:
+        condition: service_completed_successfully
+      redis:
+        condition: service_started
 
 volumes:
   postgres_data:

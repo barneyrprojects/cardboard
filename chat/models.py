@@ -1,8 +1,9 @@
 from django.conf import settings
 from django.db import models
 from django.dispatch import receiver
+from django_softdelete.models import SoftDeleteModel
 
-from puzzles.puzzle_tag import PuzzleTag
+from . import crypto
 
 
 def _get_default_service():
@@ -12,7 +13,7 @@ def _get_default_service():
 SERVICE_CHOICES = ["DISCORD"]
 
 
-class ChatRoom(models.Model):
+class ChatRoom(SoftDeleteModel):
     """Represents a space for users to communicate about a topic (i.e. puzzle).
 
     A single ChatRoom object can include multiple channels for different media
@@ -55,8 +56,37 @@ class ChatRoom(models.Model):
     audio_channel_url = models.URLField(null=True, blank=True)
     audio_channel_id = models.CharField(max_length=255, null=True, blank=True)
 
+    # Webhook in the text channel, used to post Cardboard chat messages under
+    # the sender's name. The token is encrypted (see chat.crypto) and never
+    # leaves the server.
+    webhook_id = models.CharField(max_length=255, null=True, blank=True)
+    webhook_token_encrypted = models.TextField(blank=True, default="")
+
     def __str__(self):
         return self.name
+
+    @property
+    def webhook_token(self):
+        return crypto.decrypt(self.webhook_token_encrypted)
+
+    def set_webhook(self, webhook_id, token):
+        self.webhook_id = webhook_id
+        self.webhook_token_encrypted = crypto.encrypt(token)
+        self.save(update_fields=["webhook_id", "webhook_token_encrypted"])
+
+    def ensure_webhook(self):
+        """Creates the channel's webhook if it has none (or an unreadable one).
+        Returns (webhook_id, token), or (None, None) if that isn't possible."""
+        if not self.text_channel_id:
+            return None, None
+        token = self.webhook_token
+        if self.webhook_id and token:
+            return self.webhook_id, token
+        webhook = self.get_service().create_webhook(self.text_channel_id)
+        if not webhook:
+            return None, None
+        self.set_webhook(webhook["id"], webhook["token"])
+        return webhook["id"], webhook["token"]
 
     def get_service(self):
         return settings.CHAT_SERVICES[self.service].get_instance()
@@ -100,8 +130,18 @@ class ChatRoom(models.Model):
                 self.get_guild_id(), self.text_channel_id, is_audio=False
             )
             update_fields.extend(["text_channel_id", "text_channel_url"])
+            if self.text_channel_id:
+                webhook = service.create_webhook(self.text_channel_id)
+                if webhook:
+                    self.webhook_id = webhook["id"]
+                    self.webhook_token_encrypted = crypto.encrypt(webhook["token"])
+                    update_fields.extend(["webhook_id", "webhook_token_encrypted"])
 
-        if self.audio_channel_id is None:
+        # By default puzzles are text-only and solvers use the hunt's shared
+        # VoiceRooms. Code that touches audio channels already skips when
+        # audio_channel_id is None.
+        wants_audio = self.puzzle.hunt.settings.create_voice_channel_per_puzzle
+        if wants_audio and self.audio_channel_id is None:
             self.audio_channel_id = service.create_audio_channel(
                 self.get_guild_id(), self.name, self._get_audio_category_name()
             )
@@ -110,7 +150,8 @@ class ChatRoom(models.Model):
             )
             update_fields.extend(["audio_channel_id", "audio_channel_url"])
 
-        self.save(update_fields=update_fields)
+        if update_fields:
+            self.save(update_fields=update_fields)
 
     def archive_channels(self):
         service = self.get_service()
@@ -182,7 +223,17 @@ class ChatRoom(models.Model):
             service.delete_text_channel(self.text_channel_id)
             self.text_channel_id = None
             self.text_channel_url = ""
-            update_fields.extend(["text_channel_id", "text_channel_url"])
+            # The webhook went with the channel.
+            self.webhook_id = None
+            self.webhook_token_encrypted = ""
+            update_fields.extend(
+                [
+                    "text_channel_id",
+                    "text_channel_url",
+                    "webhook_id",
+                    "webhook_token_encrypted",
+                ]
+            )
 
         if update_fields:
             self.save(update_fields=update_fields)
@@ -230,10 +281,12 @@ class ChatRoom(models.Model):
             embedded_urls = puzzle.create_field_url_map()
         self.send_message(msg, embedded_urls, pin=True)
 
+    def handle_priority_change(self, old_priority_label, new_priority_label):
+        self.send_message(
+            f"Priority changed from {old_priority_label} to **{new_priority_label}**."
+        )
+
     def handle_tag_added(self, puzzle, tag_name):
-        if tag_name in [PuzzleTag.HIGH_PRIORITY, PuzzleTag.LOW_PRIORITY]:
-            self.send_message(f"This puzzle was marked {tag_name}")
-            return
         # Any service-specific logic should go in the handler below
         self.get_service().handle_tag_added(
             self.puzzle.hunt.settings.discord_puzzle_announcements_channel_id,
@@ -250,8 +303,56 @@ class ChatRoom(models.Model):
 
     def handle_puzzle_rename(self, new_name):
         service = self.get_service()
-        service.handle_puzzle_rename(self.text_channel_id, new_name)
-        service.handle_puzzle_rename(self.audio_channel_id, new_name)
+        if self.text_channel_id:
+            service.handle_puzzle_rename(self.text_channel_id, new_name)
+        if self.audio_channel_id:
+            service.handle_puzzle_rename(self.audio_channel_id, new_name)
+
+    def set_topic(self, topic):
+        if self.text_channel_id:
+            self.get_service().set_channel_topic(self.text_channel_id, topic)
+
+    def handle_voice_room_change(self, voice_room):
+        """Tells the puzzle's text channel which shared voice room it's in."""
+        if voice_room:
+            link = f" – {voice_room.invite_url}" if voice_room.invite_url else ""
+            self.send_message(f"🔊 Now in **{voice_room.name}**{link}")
+            self.set_topic(f"🔊 {voice_room.name}{link}")
+        else:
+            self.send_message("🔇 No longer assigned to a voice room.")
+            self.set_topic("")
+
+
+class VoiceRoom(models.Model):
+    """A shared Discord voice channel that puzzles can be pointed at.
+
+    Voice rooms are created by hand in Discord (in the hunt's
+    `discord_voice_rooms_category`) and imported with "Sync voice rooms".
+    """
+
+    hunt = models.ForeignKey(
+        "hunts.Hunt", on_delete=models.CASCADE, related_name="voice_rooms"
+    )
+    service = models.CharField(
+        max_length=32,
+        choices=[(service, service) for service in SERVICE_CHOICES],
+        default=_get_default_service,
+    )
+    name = models.CharField(max_length=100)
+    channel_id = models.CharField(max_length=255)
+    invite_url = models.URLField(blank=True)
+    position = models.IntegerField(default=0)
+
+    class Meta:
+        ordering = ["position", "name"]
+        constraints = [
+            models.UniqueConstraint(
+                fields=["hunt", "channel_id"], name="unique_voice_room_per_hunt"
+            ),
+        ]
+
+    def __str__(self):
+        return self.name
 
 
 class ChatRole(models.Model):
@@ -273,6 +374,122 @@ class ChatRole(models.Model):
         return self.name
 
 
+class ChatMessage(models.Model):
+    """One message in a puzzle's chat, mirrored between Discord and Cardboard.
+
+    Messages written in Discord arrive through the bot (source DISCORD).
+    Messages written on the puzzle page are stored first (source CARDBOARD,
+    status PENDING), then posted to Discord through the channel's webhook,
+    which fills in discord_message_id.
+    """
+
+    class Source(models.TextChoices):
+        DISCORD = "discord"
+        CARDBOARD = "cardboard"
+
+    class Status(models.TextChoices):
+        PENDING = "pending"
+        SENT = "sent"
+        FAILED = "failed"
+
+    puzzle = models.ForeignKey(
+        "puzzles.Puzzle", on_delete=models.CASCADE, related_name="chat_messages"
+    )
+    source = models.CharField(max_length=16, choices=Source.choices)
+    status = models.CharField(
+        max_length=16, choices=Status.choices, default=Status.SENT
+    )
+    # Unique once known; null while a Cardboard message is still on its way.
+    discord_message_id = models.CharField(
+        max_length=32, unique=True, null=True, blank=True
+    )
+    # Set by the sending tab so it can match its optimistic copy.
+    client_nonce = models.CharField(max_length=64, blank=True, default="")
+
+    author = models.ForeignKey(
+        settings.AUTH_USER_MODEL,
+        null=True,
+        blank=True,
+        on_delete=models.SET_NULL,
+        related_name="chat_messages",
+    )
+    author_discord_id = models.CharField(max_length=32, blank=True, default="")
+    author_name = models.CharField(max_length=100)
+    author_avatar_url = models.URLField(max_length=500, blank=True, default="")
+    author_is_bot = models.BooleanField(default=False)
+
+    content = models.TextField(blank=True, default="")
+    # [{"url", "filename", "content_type", "width", "height"}]
+    attachments = models.JSONField(default=list, blank=True)
+    # Simplified embeds: [{"title", "description", "url", "fields": [...]}]
+    embeds = models.JSONField(default=list, blank=True)
+    # Discord user id -> display name, for rendering <@id> mentions.
+    mentions = models.JSONField(default=dict, blank=True)
+    pinned = models.BooleanField(default=False)
+
+    created_at = models.DateTimeField()
+    edited_at = models.DateTimeField(null=True, blank=True)
+    deleted_at = models.DateTimeField(null=True, blank=True)
+
+    class Meta:
+        ordering = ["created_at", "id"]
+        indexes = [models.Index(fields=["puzzle", "created_at"])]
+
+    def __str__(self):
+        return f"{self.author_name}: {self.content[:40]}"
+
+
 @receiver(models.signals.pre_delete, sender=ChatRoom)
 def delete_chat_room_channels(sender, instance, using, **kwargs):
     instance.delete_channels()
+
+
+class Announcement(models.Model):
+    """A post in the team's Discord announcements channel, mirrored into
+    Cardboard (see chat.announcements)."""
+
+    hunt = models.ForeignKey(
+        "hunts.Hunt", on_delete=models.CASCADE, related_name="announcements"
+    )
+    discord_message_id = models.CharField(max_length=32)
+    author_name = models.CharField(max_length=100)
+    author_avatar_url = models.URLField(max_length=500, blank=True, default="")
+    content = models.TextField(blank=True, default="")
+    attachments = models.JSONField(default=list, blank=True)
+    embeds = models.JSONField(default=list, blank=True)
+    mentions = models.JSONField(default=dict, blank=True)
+    created_at = models.DateTimeField()
+    edited_at = models.DateTimeField(null=True, blank=True)
+    deleted_at = models.DateTimeField(null=True, blank=True)
+
+    class Meta:
+        ordering = ["-created_at", "-id"]
+        constraints = [
+            models.UniqueConstraint(
+                fields=["hunt", "discord_message_id"],
+                name="unique_announcement_per_hunt",
+            ),
+        ]
+
+    def __str__(self):
+        return f"{self.author_name}: {self.content[:40]}"
+
+
+class AnnouncementReadMarker(models.Model):
+    """How far a user has read a hunt's announcements: everything up to and
+    including `last_read_id` (an Announcement id) has been seen."""
+
+    user = models.ForeignKey(
+        settings.AUTH_USER_MODEL,
+        on_delete=models.CASCADE,
+        related_name="announcement_read_markers",
+    )
+    hunt = models.ForeignKey("hunts.Hunt", on_delete=models.CASCADE)
+    last_read_id = models.BigIntegerField(default=0)
+
+    class Meta:
+        constraints = [
+            models.UniqueConstraint(
+                fields=["user", "hunt"], name="unique_announcement_marker"
+            ),
+        ]

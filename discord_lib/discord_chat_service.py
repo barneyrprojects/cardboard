@@ -4,13 +4,14 @@ from typing import List, Optional
 
 import requests
 
-from chat.service import ChatService
+from chat.service import ChatService, ChatServiceError, RateLimited, WebhookGone
 
 DISCORD_BASE_API_URL = "https://discord.com/api"
 
 CHANNEL_CATEGORY_TYPE = 4
 CHANNEL_TEXT_TYPE = 0
 CHANNEL_VOICE_TYPE = 2
+
 
 class DiscordChatService(ChatService):
     """Discord service proxy.
@@ -58,17 +59,17 @@ class DiscordChatService(ChatService):
                 timeout=5,
             )
 
-            response.raise_for_status() 
+            response.raise_for_status()
 
             message_id = response.json()["id"]
 
-            if (pin):
+            if pin:
                 pin_response = requests.put(
                     f"{DISCORD_BASE_API_URL}/channels/{channel_id}/pins/{message_id}",
                     headers=self._headers,
                     timeout=5,
                 )
-                pin_response.raise_for_status() 
+                pin_response.raise_for_status()
 
         except Exception as e:
             print(f"Error sending discord message: {e}")
@@ -97,8 +98,12 @@ class DiscordChatService(ChatService):
                 timeout=5,
             )
             messages = json.loads(response.content.decode("utf-8"))
+            # Messages sent from Cardboard arrive through our webhook, which
+            # Discord marks as a bot; they still count as people talking.
             usernames = [
-                m["author"]["username"] for m in messages if not m["author"]["bot"]
+                m["author"]["username"]
+                for m in messages
+                if not m["author"].get("bot") or m.get("webhook_id")
             ]
             return list(set(usernames))
         except Exception as e:
@@ -285,6 +290,137 @@ class DiscordChatService(ChatService):
             )
         except Exception as e:
             print(f"Error renaming channel: {e}")
+
+    def set_channel_topic(self, channel_id, topic):
+        # Note: Discord only allows ~2 name/topic edits per channel per 10 minutes.
+        try:
+            response = requests.patch(
+                f"{DISCORD_BASE_API_URL}/channels/{channel_id}",
+                headers=self._headers,
+                json={"topic": topic},
+                timeout=5,
+            )
+            response.raise_for_status()
+        except Exception as e:
+            print(f"Error setting channel topic: {e}")
+
+    def list_voice_channels(self, guild_id, category_name):
+        channels = self._get_channels_for_guild(guild_id)
+        if not isinstance(channels, list):
+            return None
+        wanted = (category_name or "").strip().lower()
+        category_ids = {
+            c["id"]
+            for c in channels
+            if c.get("type") == CHANNEL_CATEGORY_TYPE
+            and c.get("name", "").strip().lower() == wanted
+        }
+        voice_channels = [
+            {"id": c["id"], "name": c["name"], "position": c.get("position", 0)}
+            for c in channels
+            if c.get("type") == CHANNEL_VOICE_TYPE
+            and c.get("parent_id") in category_ids
+        ]
+        return sorted(voice_channels, key=lambda c: (c["position"], c["name"]))
+
+    def list_category_names(self, guild_id):
+        channels = self._get_channels_for_guild(guild_id)
+        if not isinstance(channels, list):
+            return None
+        return sorted(
+            c.get("name", "")
+            for c in channels
+            if c.get("type") == CHANNEL_CATEGORY_TYPE
+        )
+
+    # Two-way chat
+
+    def create_webhook(self, channel_id):
+        # Needs the bot's Manage Webhooks permission.
+        try:
+            response = requests.post(
+                f"{DISCORD_BASE_API_URL}/channels/{channel_id}/webhooks",
+                headers=self._headers,
+                json={"name": "Cardboard"},
+                timeout=5,
+            )
+            response.raise_for_status()
+            data = response.json()
+            return {"id": data["id"], "token": data["token"]}
+        except Exception as e:
+            print(f"Error creating webhook: {e}")
+            return None
+
+    def execute_webhook(self, webhook_id, token, content, username, avatar_url=None):
+        body = {
+            "content": content,
+            "username": username,
+            # Cardboard users can't ping @everyone or roles through us.
+            "allowed_mentions": {"parse": ["users"]},
+        }
+        if avatar_url:
+            body["avatar_url"] = avatar_url
+        try:
+            response = requests.post(
+                f"{DISCORD_BASE_API_URL}/webhooks/{webhook_id}/{token}",
+                params={"wait": "true"},
+                json=body,
+                timeout=10,
+            )
+        except requests.RequestException as e:
+            raise ChatServiceError(f"Discord unreachable: {e}") from e
+        if response.status_code in (401, 404):
+            raise WebhookGone(f"webhook {webhook_id} is gone")
+        if response.status_code == 429:
+            try:
+                retry_after = float(response.json().get("retry_after", 1))
+            except ValueError:
+                retry_after = 1.0
+            raise RateLimited(retry_after)
+        if not response.ok:
+            raise ChatServiceError(
+                f"Discord returned {response.status_code}: {response.text[:200]}"
+            )
+        return response.json()
+
+    def get_channel_messages(self, channel_id, limit=100):
+        try:
+            response = requests.get(
+                f"{DISCORD_BASE_API_URL}/channels/{channel_id}/messages",
+                headers=self._headers,
+                params={"limit": min(limit, 100)},
+                timeout=10,
+            )
+            response.raise_for_status()
+            return response.json()
+        except Exception as e:
+            print(f"Error getting channel messages: {e}")
+            return None
+
+    def get_pinned_messages(self, channel_id):
+        try:
+            # The paginated endpoint (2025) returns {"items": [{"message"}]};
+            # the older one, still served, returns a plain list.
+            response = requests.get(
+                f"{DISCORD_BASE_API_URL}/channels/{channel_id}/messages/pins",
+                headers=self._headers,
+                params={"limit": 50},
+                timeout=10,
+            )
+            if response.status_code == 404:
+                response = requests.get(
+                    f"{DISCORD_BASE_API_URL}/channels/{channel_id}/pins",
+                    headers=self._headers,
+                    timeout=10,
+                )
+            response.raise_for_status()
+            data = response.json()
+            if isinstance(data, dict):
+                return [item["message"] for item in data.get("items", [])]
+            return data
+        except Exception as e:
+            print(f"Error getting pinned messages: {e}")
+            return None
 
     def get_all_roles(self, guild_id):
         try:

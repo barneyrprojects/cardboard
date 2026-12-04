@@ -1,4 +1,8 @@
-from django.test import override_settings
+from unittest import skipUnless
+
+from django.db import IntegrityError, connection, transaction
+from django.db.migrations.executor import MigrationExecutor
+from django.test import TestCase, TransactionTestCase, override_settings
 from guardian.shortcuts import assign_perm
 from rest_framework.test import APITestCase
 
@@ -9,7 +13,7 @@ from chat.models import ChatRoom
 from hunts.models import Hunt
 
 from .models import Puzzle, is_ancestor
-from .puzzle_tag import PuzzleTag
+from .puzzle_tag import META_COLOR, PuzzleTag, PuzzleTagColor
 
 
 @override_settings(
@@ -29,16 +33,6 @@ class TestPuzzle(APITestCase):
         assign_perm("hunt_admin", self._user, self._test_hunt)
         assign_perm("hunt_access", self._user, self._test_hunt)
         self._suffix = 0
-        self._puzzles = []
-
-    def tearDown(self):
-        for p in self._puzzles:
-            p.delete()
-
-        for tag in PuzzleTag.objects.all():
-            tag.delete()
-
-        self._test_hunt.delete()
 
     def create_puzzle(self, name, is_meta=False):
         fake_url = "fakeurl%i.com" % self._suffix
@@ -52,7 +46,6 @@ class TestPuzzle(APITestCase):
             sheet=fake_sheet,
             is_meta=is_meta,
         )
-        self._puzzles.append(puzzle)
         return puzzle
 
     def test_solved_time(self):
@@ -95,6 +88,13 @@ class TestPuzzle(APITestCase):
         tag = meta.tags.get(name=meta.name)
         self.assertTrue(tag.is_meta)
 
+    def test_meta_deletion_cleans_up_tags(self):
+        meta = self.create_puzzle("oldname", True)
+        self.client.delete(f"/api/v1/hunts/{self._test_hunt.pk}/puzzles/{meta.pk}")
+        self.assertFalse(
+            PuzzleTag.objects.filter(name=meta.name, hunt=meta.hunt).exists()
+        )
+
     def test_meta_affects_tags(self):
         meta = self.create_puzzle("meta", True)
         feeder = self.create_puzzle("feeder", False)
@@ -109,7 +109,7 @@ class TestPuzzle(APITestCase):
 
         self.client.post(
             f"/api/v1/puzzles/{feeder.pk}/tags",
-            {"name": meta.name, "color": "dark"},
+            {"name": meta.name, "color": META_COLOR},
         )
         self.assertTrue(feeder.metas.filter(pk=meta.pk).exists())
 
@@ -182,7 +182,7 @@ class TestPuzzle(APITestCase):
 
         self.client.post(
             f"/api/v1/puzzles/{feeder.pk}/tags",
-            {"name": PuzzleTag.BACKSOLVED.upper(), "color": "success"},
+            {"name": PuzzleTag.BACKSOLVED.upper(), "color": PuzzleTagColor.GREEN},
         )
         # Not backsolved as it hasn't been solved yet
         self.assertFalse(feeder.is_backsolved())
@@ -200,7 +200,166 @@ class TestPuzzle(APITestCase):
         # Lowercase tag should work too
         self.client.post(
             f"/api/v1/puzzles/{feeder.pk}/tags",
-            {"name": PuzzleTag.BACKSOLVED.lower(), "color": "success"},
+            {"name": PuzzleTag.BACKSOLVED.lower(), "color": PuzzleTagColor.GREEN},
         )
         # Now it should be backsolved again
         self.assertTrue(feeder.is_backsolved())
+
+    def test_soft_delete_and_restore(self):
+        meta = self.create_puzzle("meta", True)
+        guess = Answer.objects.create(text="guess", puzzle=meta)
+        guess.set_status(Answer.INCORRECT)
+
+        self.client.delete(f"/api/v1/hunts/{self._test_hunt.pk}/puzzles/{meta.pk}", {})
+        response = self.client.get(
+            f"/api/v1/hunts/{self._test_hunt.pk}/puzzles/{meta.pk}"
+        )
+        self.assertEqual(response.status_code, 404)
+        meta.refresh_from_db()
+        self.assertTrue(meta.is_deleted)
+        guess.refresh_from_db()
+        self.assertTrue(guess.is_deleted)
+
+        meta.restore(strict=False)
+        self.assertFalse(meta.is_deleted)
+        guess.refresh_from_db()
+        self.assertFalse(guess.is_deleted)
+        response = self.client.get(
+            f"/api/v1/hunts/{self._test_hunt.pk}/puzzles/{meta.pk}"
+        )
+        self.assertEqual(response.status_code, 200)
+        self.assertTrue(
+            PuzzleTag.objects.filter(name=meta.name, hunt=meta.hunt).exists()
+        )
+
+    def test_recreating_deleted_puzzles(self):
+        puzzle = self.create_puzzle("accidentally_deleted")
+        self.client.delete(
+            f"/api/v1/hunts/{self._test_hunt.pk}/puzzles/{puzzle.pk}", {}
+        )
+        response = self.client.get(
+            f"/api/v1/hunts/{self._test_hunt.pk}/puzzles/{puzzle.pk}"
+        )
+        self.assertEqual(response.status_code, 404)
+
+        puzzle = self.create_puzzle("accidentally_deleted")
+        response = self.client.get(
+            f"/api/v1/hunts/{self._test_hunt.pk}/puzzles/{puzzle.pk}"
+        )
+        self.assertEqual(response.status_code, 200)
+
+    def test_duplicate_live_names_rejected(self):
+        """The constraint has to compare null deleted_at values as equal."""
+        Puzzle.objects.create(
+            name="Dup", hunt=self._test_hunt, url="d1.test", sheet="d1"
+        )
+        with self.assertRaises(IntegrityError), transaction.atomic():
+            Puzzle.objects.create(
+                name="Dup", hunt=self._test_hunt, url="d2.test", sheet="d2"
+            )
+
+    def test_soft_deleted_name_can_be_reused(self):
+        p = Puzzle.objects.create(
+            name="Reuse", hunt=self._test_hunt, url="r1.test", sheet="r1"
+        )
+        p.delete()
+        Puzzle.objects.create(
+            name="Reuse", hunt=self._test_hunt, url="r2.test", sheet="r2"
+        )
+
+    @skipUnless(connection.vendor == "postgresql", "trigger is postgres-only")
+    def test_tag_from_another_hunt_rejected(self):
+        other_hunt = Hunt.objects.create(name="other hunt", url="other.test")
+        other_tag = PuzzleTag.objects.create(name="Elsewhere", hunt=other_hunt)
+        puzzle = Puzzle.objects.create(
+            name="Tagged", hunt=self._test_hunt, url="t1.test", sheet="t1"
+        )
+        with self.assertRaises(IntegrityError), transaction.atomic():
+            puzzle.tags.add(other_tag)
+
+    def test_tag_from_same_hunt_accepted(self):
+        tag = PuzzleTag.objects.create(name="Here", hunt=self._test_hunt)
+        puzzle = Puzzle.objects.create(
+            name="Tagged2", hunt=self._test_hunt, url="t2.test", sheet="t2"
+        )
+        puzzle.tags.add(tag)
+        self.assertIn(tag, puzzle.tags.all())
+
+
+class TestPriorityAndNewStatus(TestCase):
+    def setUp(self):
+        self.hunt = Hunt.objects.create(name="priority hunt", url="p.test")
+
+    def test_new_puzzle_defaults(self):
+        puzzle = Puzzle.objects.create(name="p", hunt=self.hunt, url="p.test")
+        self.assertEqual(puzzle.status, Puzzle.NEW)
+        self.assertEqual(puzzle.priority, Puzzle.Priority.MEDIUM)
+        self.assertIn(Puzzle.NEW, Puzzle.VISIBLE_STATUS_CHOICES)
+        self.assertNotIn(Puzzle.SOLVED, Puzzle.VISIBLE_STATUS_CHOICES)
+        self.assertNotIn(Puzzle.PENDING, Puzzle.VISIBLE_STATUS_CHOICES)
+
+    def test_status_names_fit_the_column(self):
+        max_length = Puzzle._meta.get_field("status").max_length
+        for status in Puzzle.ALL_STATUSES:
+            self.assertLessEqual(len(status), max_length)
+
+    def test_priority_tags_are_no_longer_defaults(self):
+        PuzzleTag.create_default_tags(self.hunt)
+        names = set(
+            PuzzleTag.objects.filter(hunt=self.hunt).values_list("name", flat=True)
+        )
+        self.assertNotIn(PuzzleTag.HIGH_PRIORITY, names)
+        self.assertNotIn(PuzzleTag.LOW_PRIORITY, names)
+        self.assertIn(PuzzleTag.BACKSOLVED, names)
+
+
+class TestPriorityTagMigration(TransactionTestCase):
+    """puzzles.0043 turns "High priority"/"Low priority" tags into priority."""
+
+    before = [("puzzles", "0042_priority_and_new_status")]
+    after = [("puzzles", "0043_priority_from_tags")]
+
+    def _migrate(self, targets):
+        executor = MigrationExecutor(connection)
+        executor.loader.build_graph()
+        executor.migrate(targets)
+        return executor.loader.project_state(targets).apps
+
+    def tearDown(self):
+        # Leave the schema fully migrated for the tests that follow.
+        executor = MigrationExecutor(connection)
+        executor.migrate(executor.loader.graph.leaf_nodes())
+
+    def test_tags_become_priority(self):
+        apps = self._migrate(self.before)
+        HuntModel = apps.get_model("hunts", "Hunt")
+        PuzzleModel = apps.get_model("puzzles", "Puzzle")
+        TagModel = apps.get_model("puzzles", "PuzzleTag")
+
+        hunt = HuntModel.objects.create(name="old hunt", url="o.test", slug="old-hunt")
+        high = TagModel.objects.create(name="High priority", hunt=hunt)
+        low = TagModel.objects.create(name="low PRIORITY", hunt=hunt)
+        other = TagModel.objects.create(name="Crossword", hunt=hunt)
+
+        def make(name, *tags):
+            puzzle = PuzzleModel.objects.create(
+                name=name, hunt=hunt, url=f"https://{name}.test"
+            )
+            puzzle.tags.add(*tags)
+            return puzzle.pk
+
+        high_pk = make("high", high, other)
+        low_pk = make("low", low)
+        both_pk = make("both", low, high)
+        plain_pk = make("plain", other)
+
+        apps = self._migrate(self.after)
+        PuzzleModel = apps.get_model("puzzles", "Puzzle")
+        priority = dict(PuzzleModel._base_manager.values_list("pk", "priority"))
+        self.assertEqual(priority[high_pk], Puzzle.Priority.HIGH)
+        self.assertEqual(priority[low_pk], Puzzle.Priority.LOW)
+        self.assertEqual(priority[both_pk], Puzzle.Priority.HIGH)
+        self.assertEqual(priority[plain_pk], Puzzle.Priority.MEDIUM)
+        # The old tags stay where they were.
+        TagModel = apps.get_model("puzzles", "PuzzleTag")
+        self.assertTrue(TagModel.objects.filter(name="High priority").exists())

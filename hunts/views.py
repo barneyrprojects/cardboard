@@ -1,4 +1,6 @@
 import logging
+import re
+from urllib.parse import urlencode
 
 from django.conf import settings
 from django.contrib import messages
@@ -15,8 +17,9 @@ from django.views.generic.base import RedirectView
 from guardian.decorators import permission_required_or_403
 from guardian.shortcuts import assign_perm, get_objects_for_user
 
+from chat import voice_sync_status
 from google_api_lib.tasks import sync_drive_permissions_for_hunt
-from puzzles.models import PuzzleTag
+from puzzles.models import Puzzle, PuzzleTag
 
 from .chart_utils import get_chart_data
 from .forms import HuntForm, HuntSettingsForm
@@ -83,14 +86,20 @@ def edit(request, hunt_slug):
                 else:
                     transaction.on_commit(lambda: PuzzleTag.remove_default_tags(hunt))
 
+                messages.success(request, "Hunt settings saved.")
+                return redirect(reverse("hunts:edit", kwargs={"hunt_slug": hunt.slug}))
+
     else:
         hunt = Hunt.get_object_or_404(user=request.user, slug=hunt_slug)
         hunt_form = HuntForm(instance=hunt)
         settings_form = HuntSettingsForm(instance=hunt.settings)
 
     context = {
+        "hunt": hunt,
         "hunt_form": hunt_form,
         "settings_form": settings_form,
+        "voice_rooms": hunt.voice_rooms.all(),
+        "voice_rooms_sync": voice_sync_status.get_status(hunt.id),
     }
     return render(request, "edit.html", context)
 
@@ -156,12 +165,7 @@ def redirect_to_drive(request, hunt_slug):
         return redirect("/")
 
 
-@login_required(login_url="/")
-@permission_required_or_403("hunt_admin", (Hunt, "slug", "hunt_slug"))
-def sync_discord_roles(request, hunt_slug):
-    if request.method != "POST":
-        return HttpResponseForbidden()
-
+def _queue_discord_role_sync(hunt_slug):
     import chat.tasks
 
     chat.tasks.sync_roles.delay(
@@ -169,8 +173,60 @@ def sync_discord_roles(request, hunt_slug):
         settings.CHAT_DEFAULT_SERVICE,
     )
 
+
+def _queue_drive_permission_sync(request, hunt_slug):
+    hunt = Hunt.get_object_or_404(user=request.user, slug=hunt_slug)
+    sync_drive_permissions_for_hunt.delay(hunt.id)
+
+
+@login_required(login_url="/")
+@permission_required_or_403("hunt_admin", (Hunt, "slug", "hunt_slug"))
+def sync(request, hunt_slug):
+    if request.method != "POST":
+        return HttpResponseForbidden()
+
+    _queue_discord_role_sync(hunt_slug)
+    _queue_drive_permission_sync(request, hunt_slug)
+
+    messages.success(request, "Discord roles synced and users added to hunt.")
+    return redirect(reverse("hunts:edit", kwargs={"hunt_slug": hunt_slug}))
+
+
+@login_required(login_url="/")
+@permission_required_or_403("hunt_admin", (Hunt, "slug", "hunt_slug"))
+def sync_discord_roles(request, hunt_slug):
+    if request.method != "POST":
+        return HttpResponseForbidden()
+
+    _queue_discord_role_sync(hunt_slug)
+
     messages.success(request, "Discord roles created.")
     return redirect(f"/hunts/{hunt_slug}/edit")
+
+
+@login_required(login_url="/")
+@permission_required_or_403("hunt_admin", (Hunt, "slug", "hunt_slug"))
+def sync_voice_rooms(request, hunt_slug):
+    if request.method != "POST":
+        return HttpResponseForbidden()
+
+    import chat.tasks
+
+    hunt = get_object_or_404(Hunt.objects.select_related("settings"), slug=hunt_slug)
+    if not settings.CHAT_DEFAULT_SERVICE:
+        messages.error(request, "Discord isn't configured, so there's nothing to sync.")
+    elif not hunt.settings.discord_guild_id:
+        messages.error(request, "Set the Discord guild ID before syncing voice rooms.")
+    else:
+        voice_sync_status.set_status(hunt.id, voice_sync_status.QUEUED)
+        chat.tasks.sync_voice_rooms.delay(hunt.id, settings.CHAT_DEFAULT_SERVICE)
+        messages.success(
+            request,
+            "Syncing voice rooms from the "
+            f'"{hunt.settings.discord_voice_rooms_category}" category. '
+            "Refresh in a few seconds to see them.",
+        )
+    return redirect(reverse("hunts:edit", kwargs={"hunt_slug": hunt_slug}))
 
 
 @permission_required_or_403("hunt_admin", (Hunt, "slug", "hunt_slug"))
@@ -178,8 +234,7 @@ def sync_drive_permissions(request, hunt_slug):
     if request.method != "POST":
         return HttpResponseForbidden()
 
-    hunt = Hunt.get_object_or_404(user=request.user, slug=hunt_slug)
-    sync_drive_permissions_for_hunt.delay(hunt.id)
+    _queue_drive_permission_sync(request, hunt_slug)
 
     messages.success(request, "Users added to hunt")
     return redirect(f"/hunts/{hunt_slug}/edit")
@@ -210,3 +265,53 @@ class ReactHuntView(LoginRequiredMixin, View):
             "hunt_pk": hunt.pk,
         }
         return render(request, "all_puzzles_react.html", context)
+
+
+_SHEET_ID_RE = re.compile(r"/spreadsheets/d/([A-Za-z0-9_-]+)")
+
+
+def sheet_embed_url(sheet_url, email=None):
+    """
+    The URL to show a puzzle's Google Sheet in an iframe, or None if the sheet
+    isn't a Google Sheet we can embed. authuser picks the right signed-in
+    Google account when the user has several; rm=embedded drops Sheets'
+    own chrome so it fits the pane.
+    """
+    if not sheet_url:
+        return None
+    match = _SHEET_ID_RE.search(sheet_url)
+    if not match:
+        return None
+    params = {}
+    if email:
+        params["authuser"] = email
+    params["rm"] = "embedded"
+    return f"https://docs.google.com/spreadsheets/d/{match.group(1)}/edit?" + urlencode(
+        params
+    )
+
+
+class ReactPuzzleView(LoginRequiredMixin, View):
+    """A single puzzle's workspace: sheet on one side, chat/voice on the other."""
+
+    login_url = "/"
+    redirect_field_name = "next"
+
+    def get(self, request, hunt_slug, puzzle_pk):
+        hunt = Hunt.get_object_or_404(user=request.user, slug=hunt_slug)
+        if not request.user.has_perm("hunt_access", hunt):
+            raise PermissionDenied()
+        # A puzzle id from another hunt is a 404, not a way into that hunt.
+        puzzle = get_object_or_404(Puzzle, pk=puzzle_pk, hunt=hunt)
+
+        context = {
+            "hunt_pk": hunt.pk,
+            "puzzle_page_config": {
+                "huntId": hunt.pk,
+                "huntSlug": hunt.slug,
+                "puzzleId": puzzle.pk,
+                "sheetUrl": puzzle.sheet or "",
+                "sheetEmbedUrl": sheet_embed_url(puzzle.sheet, request.user.email),
+            },
+        }
+        return render(request, "puzzle_page.html", context)

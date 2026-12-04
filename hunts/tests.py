@@ -1,7 +1,9 @@
 from datetime import timedelta
+from unittest.mock import patch
 
-from django.test import TestCase
+from django.test import TestCase, override_settings
 from django.utils import timezone
+from guardian.shortcuts import assign_perm
 
 from accounts.models import Puzzler
 from answers.models import Answer
@@ -233,12 +235,10 @@ class HuntFormTests(TestCase):
         self._user.delete()
 
     def test_times_missing_start(self):
-        # Start and end time inputs come from the SplitDateTimeWidget
         data = {
             "name": "test",
             "url": "example.com",
-            "end_time_0": "2020-01-01",
-            "end_time_1": "12:00",
+            "end_time": "2020-01-01T12:00",
         }
 
         form = HuntForm(data)
@@ -248,14 +248,11 @@ class HuntFormTests(TestCase):
         )
 
     def test_times_end_before_start(self):
-        # Start and end time inputs come from the SplitDateTimeWidget
         data = {
             "name": "test",
             "url": "example.com",
-            "start_time_0": "2020-02-02",
-            "start_time_1": "12:00",
-            "end_time_0": "2020-01-01",
-            "end_time_1": "12:00",
+            "start_time": "2020-02-02T12:00",
+            "end_time": "2020-01-01T12:00",
         }
 
         form = HuntForm(data)
@@ -267,7 +264,7 @@ class HuntFormTests(TestCase):
     def test_default_tag_creation(self):
         PuzzleTag.create_default_tags(self._test_hunt)
 
-        for (name, color) in PuzzleTag.DEFAULT_TAGS:
+        for name, color in PuzzleTag.DEFAULT_TAGS:
             self.assertTrue(
                 PuzzleTag.objects.filter(
                     hunt=self._test_hunt, name=name, color=color
@@ -278,7 +275,7 @@ class HuntFormTests(TestCase):
         PuzzleTag.create_default_tags(self._test_hunt)
         PuzzleTag.remove_default_tags(self._test_hunt)
 
-        for (name, color) in PuzzleTag.DEFAULT_TAGS:
+        for name, color in PuzzleTag.DEFAULT_TAGS:
             self.assertFalse(
                 PuzzleTag.objects.filter(
                     hunt=self._test_hunt, name=name, color=color
@@ -300,9 +297,223 @@ class HuntFormTests(TestCase):
 
         PuzzleTag.remove_default_tags(self._test_hunt)
 
-        for (name, color) in PuzzleTag.DEFAULT_TAGS:
+        for name, color in PuzzleTag.DEFAULT_TAGS:
             self.assertTrue(
                 PuzzleTag.objects.filter(
                     hunt=self._test_hunt, name=name, color=color
                 ).exists()
             )
+
+
+class HuntSlugTests(TestCase):
+    def test_same_name_gets_distinct_slugs(self):
+        first = Hunt.objects.create(name="Mystery Hunt 2026", url="a.test")
+        second = Hunt.objects.create(name="Mystery Hunt 2026", url="b.test")
+        self.assertEqual(first.slug, "mystery-hunt-2026")
+        self.assertEqual(second.slug, "mystery-hunt-2026-2")
+
+    def test_third_hunt_keeps_counting(self):
+        for _ in range(3):
+            Hunt.objects.create(name="Repeat", url="r.test")
+        self.assertEqual(
+            sorted(Hunt.objects.values_list("slug", flat=True)),
+            ["repeat", "repeat-2", "repeat-3"],
+        )
+
+    def test_name_with_no_sluggable_characters(self):
+        first = Hunt.objects.create(name="\u4e2d\u6587", url="c1.test")
+        second = Hunt.objects.create(name="\u65e5\u672c\u8a9e", url="c2.test")
+        self.assertEqual(first.slug, "hunt")
+        self.assertEqual(second.slug, "hunt-2")
+
+    def test_explicit_slug_is_kept(self):
+        hunt = Hunt.objects.create(name="Whatever", url="w.test", slug="custom")
+        self.assertEqual(hunt.slug, "custom")
+
+
+class TestVoiceRoomSettings(TestCase):
+    def setUp(self):
+        self._user = Puzzler.objects.create_user(
+            username="vr", email="vr@ing.com", password="testingpwd"
+        )
+        self.client.login(username="vr", password="testingpwd")
+        self.hunt = Hunt.objects.create(name="voice hunt", url="v.com")
+        assign_perm("hunt_access", self._user, self.hunt)
+        self.sync_url = f"/hunts/{self.hunt.slug}/sync-voice-rooms"
+
+    def _make_admin(self):
+        assign_perm("hunt_admin", self._user, self.hunt)
+
+    def test_edit_page_shows_voice_settings(self):
+        self._make_admin()
+        response = self.client.get(f"/hunts/{self.hunt.slug}/edit")
+        self.assertContains(response, "create_voice_channel_per_puzzle")
+        self.assertContains(response, "discord_voice_rooms_category")
+        self.assertContains(response, "Sync voice rooms from Discord")
+
+    def test_sync_voice_rooms_requires_admin(self):
+        response = self.client.post(self.sync_url)
+        self.assertEqual(response.status_code, 403)
+
+    @patch("chat.tasks.sync_voice_rooms.delay")
+    def test_sync_voice_rooms_queues_task(self, mock_sync):
+        self._make_admin()
+        self.hunt.settings.discord_guild_id = "guild"
+        self.hunt.settings.save()
+        with override_settings(CHAT_DEFAULT_SERVICE="DISCORD"):
+            response = self.client.post(self.sync_url)
+        self.assertEqual(response.status_code, 302)
+        mock_sync.assert_called_once_with(self.hunt.id, "DISCORD")
+
+    @patch("chat.tasks.sync_voice_rooms.delay")
+    def test_sync_voice_rooms_needs_guild(self, mock_sync):
+        self._make_admin()
+        with override_settings(CHAT_DEFAULT_SERVICE="DISCORD"):
+            self.client.post(self.sync_url)
+        mock_sync.assert_not_called()
+
+    @patch("chat.tasks.sync_voice_rooms.delay")
+    def test_edit_page_reports_sync_status(self, mock_sync):
+        from datetime import timedelta
+        from unittest.mock import patch as patch_now
+
+        from django.utils import timezone
+
+        from chat import voice_sync_status
+
+        self._make_admin()
+        self.hunt.settings.discord_guild_id = "guild"
+        self.hunt.settings.save()
+        edit_url = f"/hunts/{self.hunt.slug}/edit"
+        locmem = {
+            "default": {"BACKEND": "django.core.cache.backends.locmem.LocMemCache"}
+        }
+        with override_settings(CHAT_DEFAULT_SERVICE="DISCORD", CACHES=locmem):
+            self.client.post(self.sync_url)
+            self.assertContains(self.client.get(edit_url), "Sync in progress")
+
+            # Nobody picked it up: say so instead of looking like success.
+            later = timezone.now() + timedelta(minutes=2)
+            with patch_now("chat.voice_sync_status.timezone.now", return_value=later):
+                self.assertContains(
+                    self.client.get(edit_url), "Is the Celery worker running?"
+                )
+
+            voice_sync_status.set_status(
+                self.hunt.id, voice_sync_status.ERROR, "Bot isn't in that server."
+            )
+            self.assertContains(self.client.get(edit_url), "Bot isn&#x27;t in that")
+
+
+# Render {% static %} without needing collectstatic's manifest first.
+@override_settings(
+    STORAGES={
+        "default": {"BACKEND": "django.core.files.storage.FileSystemStorage"},
+        "staticfiles": {
+            "BACKEND": "django.contrib.staticfiles.storage.StaticFilesStorage"
+        },
+    }
+)
+class TestPuzzlePage(TestCase):
+    SHEET_ID = "1AbC-def_GHI"
+
+    def setUp(self):
+        self.user = Puzzler.objects.create_user(
+            username="solver", email="solver@ing.com", password="testingpwd"
+        )
+        self.hunt = Hunt.objects.create(name="page hunt", url="page.test")
+        self.other_hunt = Hunt.objects.create(name="other hunt", url="other.test")
+        assign_perm("hunt_access", self.user, self.hunt)
+        self.puzzle = Puzzle.objects.create(
+            name="Sheet Puzzle",
+            hunt=self.hunt,
+            url="https://page.test/puzzle",
+            sheet=f"https://docs.google.com/spreadsheets/d/{self.SHEET_ID}/edit",
+        )
+        self.other_puzzle = Puzzle.objects.create(
+            name="Elsewhere", hunt=self.other_hunt, url="https://other.test/p"
+        )
+
+    def url(self, hunt, puzzle_pk):
+        return f"/hunts/{hunt.slug}/puzzles/{puzzle_pk}/"
+
+    def test_requires_login(self):
+        response = self.client.get(self.url(self.hunt, self.puzzle.pk))
+        self.assertEqual(response.status_code, 302)
+        self.assertTrue(response["Location"].startswith("/?next="))
+
+    def test_requires_hunt_access(self):
+        Puzzler.objects.create_user(
+            username="outsider", email="out@ing.com", password="testingpwd"
+        )
+        self.client.login(username="outsider", password="testingpwd")
+        response = self.client.get(self.url(self.hunt, self.puzzle.pk))
+        self.assertEqual(response.status_code, 403)
+
+    def test_renders_with_sheet_embed(self):
+        self.client.login(username="solver", password="testingpwd")
+        response = self.client.get(self.url(self.hunt, self.puzzle.pk))
+        self.assertEqual(response.status_code, 200)
+        self.assertTemplateUsed(response, "puzzle_page.html")
+        config = response.context["puzzle_page_config"]
+        self.assertEqual(config["puzzleId"], self.puzzle.pk)
+        self.assertEqual(config["huntSlug"], self.hunt.slug)
+        self.assertEqual(
+            config["sheetEmbedUrl"],
+            f"https://docs.google.com/spreadsheets/d/{self.SHEET_ID}/edit"
+            "?authuser=solver%40ing.com&rm=embedded",
+        )
+        self.assertContains(response, 'id="puzzle-page-config"')
+        self.assertContains(response, "puzzle.js")
+
+    def test_puzzle_from_another_hunt_is_404(self):
+        # Even with access to both hunts, the hunt in the URL must match.
+        assign_perm("hunt_access", self.user, self.other_hunt)
+        self.client.login(username="solver", password="testingpwd")
+        response = self.client.get(self.url(self.hunt, self.other_puzzle.pk))
+        self.assertEqual(response.status_code, 404)
+
+    def test_missing_puzzle_is_404(self):
+        self.client.login(username="solver", password="testingpwd")
+        response = self.client.get(self.url(self.hunt, 999999))
+        self.assertEqual(response.status_code, 404)
+
+    def test_puzzle_without_sheet(self):
+        self.client.login(username="solver", password="testingpwd")
+        no_sheet = Puzzle.objects.create(
+            name="No Sheet", hunt=self.hunt, url="https://page.test/none"
+        )
+        response = self.client.get(self.url(self.hunt, no_sheet.pk))
+        self.assertEqual(response.status_code, 200)
+        config = response.context["puzzle_page_config"]
+        self.assertEqual(config["sheetUrl"], "")
+        self.assertIsNone(config["sheetEmbedUrl"])
+
+
+class TestSheetEmbedUrl(TestCase):
+    def test_google_sheet(self):
+        from .views import sheet_embed_url
+
+        self.assertEqual(
+            sheet_embed_url(
+                "https://docs.google.com/spreadsheets/d/abc_123-X/edit#gid=0",
+                "a+b@x.com",
+            ),
+            "https://docs.google.com/spreadsheets/d/abc_123-X/edit"
+            "?authuser=a%2Bb%40x.com&rm=embedded",
+        )
+
+    def test_no_email(self):
+        from .views import sheet_embed_url
+
+        self.assertEqual(
+            sheet_embed_url("https://docs.google.com/spreadsheets/d/abc/edit", ""),
+            "https://docs.google.com/spreadsheets/d/abc/edit?rm=embedded",
+        )
+
+    def test_not_a_google_sheet(self):
+        from .views import sheet_embed_url
+
+        self.assertIsNone(sheet_embed_url("https://example.com/sheet", "a@x.com"))
+        self.assertIsNone(sheet_embed_url(None, "a@x.com"))
+        self.assertIsNone(sheet_embed_url("", "a@x.com"))

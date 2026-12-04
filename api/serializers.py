@@ -8,7 +8,7 @@ from rest_framework.validators import UniqueTogetherValidator
 from url_normalize import url_normalize
 
 from answers.models import Answer
-from chat.models import ChatRoom
+from chat.models import ChatRoom, VoiceRoom
 from hunts.models import Hunt
 from puzzles.models import Puzzle, PuzzleTag
 
@@ -23,10 +23,9 @@ class PuzzleTagSerializer(serializers.ModelSerializer):
             "is_meta",
             "is_high_pri",
             "is_low_pri",
-            "is_location",
         )
 
-        read_only_fields = ("id", "is_meta", "is_high_pri", "is_low_pri", "is_location")
+        read_only_fields = ("id", "is_meta", "is_high_pri", "is_low_pri")
 
 
 class PuzzleNotesSerializer(serializers.ModelSerializer):
@@ -38,10 +37,19 @@ class PuzzleNotesSerializer(serializers.ModelSerializer):
         )
 
 
+class VoiceRoomSerializer(serializers.ModelSerializer):
+    class Meta:
+        model = VoiceRoom
+        fields = ("id", "name", "invite_url", "channel_id")
+        read_only_fields = fields
+
+
 class HuntSerializer(serializers.ModelSerializer):
     has_drive = serializers.SerializerMethodField()
     puzzle_tags = PuzzleTagSerializer(required=False, many=True)
+    voice_rooms = VoiceRoomSerializer(many=True, read_only=True)
     create_channel_by_default = serializers.SerializerMethodField()
+    is_admin = serializers.SerializerMethodField()
 
     def get_has_drive(self, obj):
         return bool(obj.settings.google_drive_human_url)
@@ -49,15 +57,22 @@ class HuntSerializer(serializers.ModelSerializer):
     def get_create_channel_by_default(self, obj):
         return obj.settings.create_channel_by_default
 
+    def get_is_admin(self, obj):
+        request = self.context.get("request")
+        return bool(request and request.user.has_perm("hunt_admin", obj))
+
     class Meta:
         model = Hunt
         fields = (
             "id",
             "name",
+            "slug",
             "active",
             "url",
             "has_drive",
+            "is_admin",
             "puzzle_tags",
+            "voice_rooms",
             "create_channel_by_default",
         )
 
@@ -142,6 +157,17 @@ class PuzzleSerializer(serializers.ModelSerializer):
     recent_editors = serializers.SerializerMethodField()
     top_editors = serializers.SerializerMethodField()
     last_edited_on = serializers.SerializerMethodField()
+    voice_room = serializers.PrimaryKeyRelatedField(
+        queryset=VoiceRoom.objects.all(), allow_null=True, required=False
+    )
+
+    def validate_voice_room(self, voice_room):
+        if voice_room is None:
+            return None
+        hunt = self.instance.hunt if self.instance else self.context.get("hunt")
+        if hunt is None or voice_room.hunt_id != hunt.pk:
+            raise serializers.ValidationError("That voice room is in a different hunt.")
+        return voice_room
 
     def get_guesses(self, obj):
         # Show only correct guesses.
@@ -220,13 +246,26 @@ class PuzzleSerializer(serializers.ModelSerializer):
                 "Puzzle must be a meta to have puzzles assigned."
             )
         # Solved puzzles must have at least one correct guess, but not
-        # necessarily the other way around.
-        if get_merged("status") == "SOLVED" and not get_merged("guesses"):
-            raise serializers.ValidationError(
-                "Solved puzzles must have at least one correct guess."
+        # necessarily the other way around. (Only checked when the status is
+        # being set: the answer endpoints manage SOLVED themselves.)
+        if data.get("status") == Puzzle.SOLVED:
+            has_correct_guess = (
+                self.instance is not None
+                and self.instance.guesses.filter(status=Answer.CORRECT).exists()
             )
+            if not has_correct_guess:
+                raise serializers.ValidationError(
+                    "Solved puzzles must have at least one correct guess."
+                )
 
         return data
+
+    def validate_status(self, status):
+        if status == Puzzle.PENDING:
+            raise serializers.ValidationError(
+                "PENDING can't be set directly: it follows from submitted answers."
+            )
+        return status
 
     class Meta:
         model = Puzzle
@@ -244,6 +283,8 @@ class PuzzleSerializer(serializers.ModelSerializer):
             "metas",
             "feeders",
             "is_meta",
+            "priority",
+            "voice_room",
             "created_on",
             "recent_editors",
             "top_editors",

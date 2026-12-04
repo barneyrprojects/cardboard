@@ -8,8 +8,11 @@ from rest_framework.test import APITestCase
 
 import google_api_lib
 import google_api_lib.tests
-from puzzles.models import Puzzle, PuzzleTag, PuzzleTagColor
-from puzzles.puzzle_tag import LOCATION_COLOR, META_COLOR
+from accounts.models import Puzzler
+from chat.models import ChatRoom, VoiceRoom
+from hunts.models import Hunt
+from puzzles.models import Puzzle, PuzzleActivity
+from puzzles.puzzle_tag import META_COLOR, PuzzleTag, PuzzleTagColor
 
 from .test_helpers import CardboardTestCase
 
@@ -33,10 +36,13 @@ class ApiTests(CardboardTestCase, APITestCase):
             {
                 "id": self._hunt.pk,
                 "name": self._hunt.name,
+                "slug": self._hunt.slug,
                 "url": self._hunt.url,
                 "active": self._hunt.active,
                 "has_drive": bool(self._hunt.settings.google_drive_human_url),
+                "is_admin": True,
                 "puzzle_tags": [],
+                "voice_rooms": [],
                 "create_channel_by_default": self._hunt.settings.create_channel_by_default,
             },
         )
@@ -86,12 +92,14 @@ class ApiTests(CardboardTestCase, APITestCase):
                 "notes": "",
                 "has_sheet": False,
                 "chat_room": None,
-                "status": "SOLVING",
+                "status": "NEW",
                 "tags": [],
                 "guesses": [],
                 "metas": [],
                 "feeders": [],
                 "is_meta": False,
+                "priority": Puzzle.Priority.MEDIUM,
+                "voice_room": None,
                 "created_on": puzzle.created_on.astimezone(
                     timezone.get_current_timezone()
                 ).isoformat(),
@@ -253,7 +261,7 @@ class ApiTests(CardboardTestCase, APITestCase):
         )
         puzzle.refresh_from_db()
         self.assertEqual(puzzle.correct_answers(), [])
-        self.assertEqual(puzzle.status, Puzzle.SOLVING)
+        self.assertEqual(puzzle.status, Puzzle.NEW)
 
     def test_delete_answer(self):
         self.check_response_status(
@@ -280,6 +288,9 @@ class ApiTests(CardboardTestCase, APITestCase):
         puzzle.refresh_from_db()
         self.assertEqual(puzzle.status, Puzzle.SOLVING)
         self.assertEqual(len(puzzle.correct_answers()), 0)
+
+        # check that you can still resubmit deleted answers
+        self.check_response_status(self.create_answer(puzzle.pk, {"text": "ANSWER"}))
 
     def test_delete_answer_permissions(self):
         self.check_response_status(
@@ -334,6 +345,14 @@ class ApiTests(CardboardTestCase, APITestCase):
         answer.refresh_from_db()
         self.assertEqual(answer.text, "ANSWER")
 
+    def test_update_notes(self):
+        puzzle_id = self.create_puzzle(
+            {"name": TEST_NAME, "url": TEST_URL, "is_meta": False}
+        ).data["id"]
+        response = self.update_notes(puzzle_id, {"text": "some notes"})
+        self.check_response_status(response)
+        self.assertEqual(Puzzle.objects.get(pk=puzzle_id).notes, "some notes")
+
     def test_create_tag(self):
         self.check_response_status(
             self.create_puzzle({"name": TEST_NAME, "url": TEST_URL})
@@ -360,18 +379,6 @@ class ApiTests(CardboardTestCase, APITestCase):
             status.HTTP_403_FORBIDDEN,
         )
         self.assertEqual(puzzle.tags.count(), 0)
-
-    def test_create_location_tag(self):
-        self.check_response_status(
-            self.create_puzzle({"name": TEST_NAME, "url": TEST_URL})
-        )
-        puzzle = Puzzle.objects.get()
-        response = self.create_tag(
-            puzzle.pk, {"name": "location", "color": LOCATION_COLOR}
-        )
-        self.assertEqual(response.status_code, status.HTTP_200_OK)
-        self.assertEqual(puzzle.tags.count(), 1)
-        self.assertTrue(puzzle.tags.first().is_location)
 
     def test_delete_tag(self):
         self.check_response_status(
@@ -525,6 +532,322 @@ class ApiTests(CardboardTestCase, APITestCase):
                     hunt=self._hunt, name=name, color=color
                 ).exists()
             )
+
+    def test_adding_existing_tag_does_not_overwrite_color(self):
+        self.check_response_status(
+            self.create_puzzle({"name": TEST_NAME, "url": TEST_URL})
+        )
+        puzzle = Puzzle.objects.get()
+        PuzzleTag.create_default_tags(self._hunt)
+
+        self.check_response_status(
+            self.create_tag(
+                puzzle.pk, {"name": "crossword", "color": PuzzleTagColor.WHITE}
+            )
+        )
+        tag = PuzzleTag.objects.get(hunt=self._hunt, name="Crossword")
+        self.assertEqual(tag.color, PuzzleTagColor.INDIGO)
+        self.assertTrue(puzzle.tags.filter(pk=tag.pk).exists())
+
+    def test_recent_editors(self):
+        puzzle_a = Puzzle.objects.create(
+            name="Puzzle A",
+            hunt=self._hunt,
+            url="https://puzzle-a.test/",
+        )
+        puzzle_b = Puzzle.objects.create(
+            name="Puzzle B",
+            hunt=self._hunt,
+            url="https://puzzle-b.test/",
+        )
+
+        now = timezone.now()
+        lookback = self._hunt.settings.active_user_lookback
+
+        PuzzleActivity.objects.create(
+            user=self._user,
+            puzzle=puzzle_a,
+            last_edit_time=now - (lookback / 2),
+            num_edits=1,
+        )
+        PuzzleActivity.objects.create(
+            user=self._user,
+            puzzle=puzzle_b,
+            last_edit_time=now - lookback * 2,
+            num_edits=1,
+        )
+
+        response = self.list_puzzles()
+
+        self.assertEqual(response.status_code, status.HTTP_200_OK)
+        puzzles_by_name = {puzzle["name"]: puzzle for puzzle in response.data}
+
+        self.assertEqual(
+            puzzles_by_name["Puzzle A"]["recent_editors"],
+            [str(self._user)],
+        )
+        self.assertEqual(
+            puzzles_by_name["Puzzle B"]["recent_editors"],
+            [],
+        )
+
+    def test_top_editors(self):
+        other_user = Puzzler.objects.create_user(
+            username="other",
+            email="other@example.com",
+            password="testingpwd",
+            first_name="Other",
+            last_name="User",
+        )
+
+        puzzle_a = Puzzle.objects.create(
+            name="Puzzle A",
+            hunt=self._hunt,
+            url="https://puzzle-a.test/",
+        )
+        puzzle_b = Puzzle.objects.create(
+            name="Puzzle B",
+            hunt=self._hunt,
+            url="https://puzzle-b.test/",
+        )
+
+        PuzzleActivity.objects.create(
+            user=self._user,
+            puzzle=puzzle_a,
+            last_edit_time=timezone.now(),
+            num_edits=10,
+        )
+        PuzzleActivity.objects.create(
+            user=other_user,
+            puzzle=puzzle_a,
+            last_edit_time=timezone.now(),
+            num_edits=6,
+        )
+        PuzzleActivity.objects.create(
+            user=self._user,
+            puzzle=puzzle_b,
+            last_edit_time=timezone.now(),
+            num_edits=10,
+        )
+        PuzzleActivity.objects.create(
+            user=other_user,
+            puzzle=puzzle_b,
+            last_edit_time=timezone.now(),
+            num_edits=1,
+        )
+
+        response = self.list_puzzles()
+
+        self.assertEqual(response.status_code, status.HTTP_200_OK)
+        puzzles_by_name = {puzzle["name"]: puzzle for puzzle in response.data}
+
+        self.assertEqual(
+            puzzles_by_name["Puzzle A"]["top_editors"],
+            [str(self._user), str(other_user)],
+        )
+        self.assertEqual(
+            puzzles_by_name["Puzzle B"]["top_editors"],
+            [str(self._user)],
+        )
+
+
+@override_settings(
+    CHAT_DEFAULT_SERVICE=None,
+    CHAT_SERVICES={},
+)
+class VoiceRoomApiTests(CardboardTestCase, APITestCase):
+    def setUp(self):
+        super().setUp()
+        self.room_a = VoiceRoom.objects.create(
+            hunt=self._hunt,
+            service="DISCORD",
+            name="Room A",
+            channel_id="a",
+            invite_url="https://a.b/a",
+        )
+        self.room_b = VoiceRoom.objects.create(
+            hunt=self._hunt,
+            service="DISCORD",
+            name="Room B",
+            channel_id="b",
+            position=1,
+        )
+        other_hunt = Hunt.objects.create(name="other hunt", url="other.com")
+        self.other_room = VoiceRoom.objects.create(
+            hunt=other_hunt, service="DISCORD", name="Elsewhere", channel_id="c"
+        )
+        self.check_response_status(
+            self.create_puzzle({"name": TEST_NAME, "url": TEST_URL})
+        )
+        self.puzzle = Puzzle.objects.get()
+
+    def test_hunt_lists_its_voice_rooms_only(self):
+        response = self.get_hunt()
+        self.assertEqual(
+            response.data["voice_rooms"],
+            [
+                {
+                    "id": self.room_a.pk,
+                    "name": "Room A",
+                    "invite_url": "https://a.b/a",
+                    "channel_id": "a",
+                },
+                {
+                    "id": self.room_b.pk,
+                    "name": "Room B",
+                    "invite_url": "",
+                    "channel_id": "b",
+                },
+            ],
+        )
+
+    def test_set_change_and_clear_voice_room(self):
+        response = self.edit_puzzle(self.puzzle.pk, {"voice_room": self.room_a.pk})
+        self.check_response_status(response)
+        self.assertEqual(response.data["voice_room"], self.room_a.pk)
+        self.puzzle.refresh_from_db()
+        self.assertEqual(self.puzzle.voice_room, self.room_a)
+
+        response = self.edit_puzzle(self.puzzle.pk, {"voice_room": self.room_b.pk})
+        self.check_response_status(response)
+        self.puzzle.refresh_from_db()
+        self.assertEqual(self.puzzle.voice_room, self.room_b)
+
+        response = self.client.patch(
+            f"/api/v1/hunts/{self._hunt.pk}/puzzles/{self.puzzle.pk}",
+            {"voice_room": None},
+            format="json",
+        )
+        self.check_response_status(response)
+        self.assertIsNone(response.data["voice_room"])
+        self.puzzle.refresh_from_db()
+        self.assertIsNone(self.puzzle.voice_room)
+
+    def test_reject_voice_room_from_another_hunt(self):
+        response = self.edit_puzzle(self.puzzle.pk, {"voice_room": self.other_room.pk})
+        self.check_response_status(response, status.HTTP_400_BAD_REQUEST)
+        self.puzzle.refresh_from_db()
+        self.assertIsNone(self.puzzle.voice_room)
+
+    def test_reject_unknown_voice_room(self):
+        response = self.edit_puzzle(self.puzzle.pk, {"voice_room": 999999})
+        self.check_response_status(response, status.HTTP_400_BAD_REQUEST)
+
+    def test_other_edits_leave_voice_room_alone(self):
+        self.edit_puzzle(self.puzzle.pk, {"voice_room": self.room_a.pk})
+        self.check_response_status(self.edit_puzzle(self.puzzle.pk, {"notes": "x"}))
+        self.puzzle.refresh_from_db()
+        self.assertEqual(self.puzzle.voice_room, self.room_a)
+
+    @patch("chat.tasks.handle_voice_room_change.delay")
+    def test_change_announces_in_puzzle_channel(self, mock_announce):
+        self.puzzle.chat_room = ChatRoom.objects.create(
+            name=TEST_NAME, service="DISCORD"
+        )
+        self.puzzle.save()
+
+        with self.captureOnCommitCallbacks(execute=True):
+            self.edit_puzzle(self.puzzle.pk, {"voice_room": self.room_a.pk})
+        mock_announce.assert_called_once_with(self.puzzle.pk)
+
+        # Re-sending the same room is not a change.
+        with self.captureOnCommitCallbacks(execute=True):
+            self.edit_puzzle(self.puzzle.pk, {"voice_room": self.room_a.pk})
+        mock_announce.assert_called_once()
+
+        # Detach so tearDown's delete doesn't queue channel cleanup.
+        Puzzle.objects.filter(pk=self.puzzle.pk).update(chat_room=None)
+
+
+@override_settings(
+    CHAT_DEFAULT_SERVICE=None,
+    CHAT_SERVICES={},
+)
+class PriorityAndStatusApiTests(CardboardTestCase, APITestCase):
+    def setUp(self):
+        super().setUp()
+        self.check_response_status(
+            self.create_puzzle({"name": TEST_NAME, "url": TEST_URL})
+        )
+        self.puzzle = Puzzle.objects.get()
+
+    def _patch(self, data):
+        return self.client.patch(
+            f"/api/v1/hunts/{self._hunt.pk}/puzzles/{self.puzzle.pk}",
+            data,
+            format="json",
+        )
+
+    def test_new_puzzle_is_new_and_medium(self):
+        self.assertEqual(self.puzzle.status, Puzzle.NEW)
+        self.assertEqual(self.puzzle.priority, Puzzle.Priority.MEDIUM)
+
+    def test_create_with_priority(self):
+        response = self.create_puzzle(
+            {"name": "urgent one", "url": "https://u.test", "priority": 4}
+        )
+        self.check_response_status(response)
+        self.assertEqual(response.data["priority"], Puzzle.Priority.URGENT)
+
+    def test_set_each_priority(self):
+        for priority in Puzzle.Priority:
+            response = self._patch({"priority": priority.value})
+            self.check_response_status(response)
+            self.assertEqual(response.data["priority"], priority.value)
+            self.puzzle.refresh_from_db()
+            self.assertEqual(self.puzzle.priority, priority)
+
+    def test_reject_invalid_priority(self):
+        for bad in [0, 5, 99, "high", None]:
+            self.check_response_status(
+                self._patch({"priority": bad}), status.HTTP_400_BAD_REQUEST
+            )
+        self.puzzle.refresh_from_db()
+        self.assertEqual(self.puzzle.priority, Puzzle.Priority.MEDIUM)
+
+    def test_user_settable_statuses(self):
+        for new_status in [Puzzle.SOLVING, Puzzle.STUCK, Puzzle.EXTRACTION, Puzzle.NEW]:
+            self.check_response_status(self._patch({"status": new_status}))
+            self.puzzle.refresh_from_db()
+            self.assertEqual(self.puzzle.status, new_status)
+
+    def test_pending_rejected(self):
+        self.check_response_status(
+            self._patch({"status": Puzzle.PENDING}), status.HTTP_400_BAD_REQUEST
+        )
+        self.puzzle.refresh_from_db()
+        self.assertEqual(self.puzzle.status, Puzzle.NEW)
+
+    def test_solved_rejected_without_correct_answer(self):
+        self.check_response_status(
+            self._patch({"status": Puzzle.SOLVED}), status.HTTP_400_BAD_REQUEST
+        )
+        self.puzzle.refresh_from_db()
+        self.assertEqual(self.puzzle.status, Puzzle.NEW)
+
+    def test_unknown_status_rejected(self):
+        self.check_response_status(
+            self._patch({"status": "DONE"}), status.HTTP_400_BAD_REQUEST
+        )
+
+    @patch("chat.tasks.handle_priority_change.delay")
+    def test_priority_change_announced_once(self, mock_announce):
+        self.puzzle.chat_room = ChatRoom.objects.create(
+            name=TEST_NAME, service="DISCORD"
+        )
+        self.puzzle.save()
+
+        with self.captureOnCommitCallbacks(execute=True):
+            self._patch({"priority": Puzzle.Priority.URGENT})
+        mock_announce.assert_called_once_with(
+            self.puzzle.pk, Puzzle.Priority.MEDIUM, Puzzle.Priority.URGENT
+        )
+
+        with self.captureOnCommitCallbacks(execute=True):
+            self._patch({"priority": Puzzle.Priority.URGENT})
+        mock_announce.assert_called_once()
+
+        Puzzle.objects.filter(pk=self.puzzle.pk).update(chat_room=None)
 
 
 @override_settings(

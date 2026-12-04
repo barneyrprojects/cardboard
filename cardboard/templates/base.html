@@ -4,11 +4,8 @@
         <title>{{ APP_TITLE }}</title>
         <link rel="shortcut icon" type="image/png" href="{% static FAVICON %}"/>
 
-        <!-- https://github.com/ForEvolve/bootstrap-dark -->
-        <link rel="stylesheet" href="https://cdn.jsdelivr.net/npm/@forevolve/bootstrap-dark@1.0.0/dist/css/toggle-bootstrap.min.css" />
-        <link rel="stylesheet" href="https://cdn.jsdelivr.net/npm/@forevolve/bootstrap-dark@1.0.0/dist/css/toggle-bootstrap-dark.min.css" />
-        <link rel="stylesheet" href="https://cdn.jsdelivr.net/npm/@forevolve/bootstrap-dark@1.0.0/dist/css/toggle-bootstrap-print.min.css" />
-
+        <link rel="stylesheet" href="https://cdnjs.cloudflare.com/ajax/libs/bootstrap/5.3.3/css/bootstrap.min.css" />
+        <script src="https://cdnjs.cloudflare.com/ajax/libs/bootstrap/5.3.3/js/bootstrap.bundle.min.js"></script>
 
         <!-- https://github.com/gitbrent/bootstrap-switch-button -->
         <link href="https://cdn.jsdelivr.net/gh/gitbrent/bootstrap-switch-button@1.1.0/css/bootstrap-switch-button.min.css" rel="stylesheet" />
@@ -21,31 +18,24 @@
         <!--Light/Dark Mode-->
         <script>
             document.addEventListener('DOMContentLoaded', () => {
+                document.body.classList.add('bootstrap');
 
                 const themeToggle = document.getElementById('light-switch');
                 const storedTheme = localStorage.getItem('cardboard-theme');
                 if (storedTheme) {
-                    document.body.classList.add(storedTheme);
-                    if (storedTheme == "bootstrap-dark") {
+                    document.body.setAttribute('data-bs-theme', storedTheme);
+                    if (storedTheme == "dark") {
                         themeToggle.switchButton('off');
                     }
                 } else {
-                    document.body.classList.add('bootstrap');
-                    localStorage.setItem('cardboard-theme', 'bootstrap')
+                    document.body.setAttribute('data-bs-theme', 'light');
+                    localStorage.setItem('cardboard-theme', 'light')
                 }
 
                 themeToggle.addEventListener('change', () => {
-                    if (themeToggle.checked){
-                        // Light
-                        document.body.classList.remove('bootstrap-dark');
-                        document.body.classList.add('bootstrap');
-                        localStorage.setItem('cardboard-theme', "bootstrap")
-                    } else {
-                        // Dark
-                        document.body.classList.remove('bootstrap');
-                        document.body.classList.add('bootstrap-dark');
-                        localStorage.setItem('cardboard-theme', "bootstrap-dark")
-                    }
+                    let newTheme = themeToggle.checked ? 'light' : 'dark';
+                    document.body.setAttribute('data-bs-theme', newTheme);
+                    localStorage.setItem('cardboard-theme', newTheme);
                 })
             })
         </script>
@@ -54,7 +44,7 @@
     </head>
 
     <body>
-        <nav class="navbar navbar-expand-lg navbar-themed">
+        <nav class="navbar navbar-expand-lg navbar-themed cb-site-nav">
             <a class="navbar-brand" href="/">
                 <img width="48" src="{% static FAVICON %}" alt="">
                 {{ APP_SHORT_TITLE }}
@@ -75,7 +65,10 @@
                             </li>
                         {% endif %}
                         <li class="nav-item">
-                            <a class="nav-link" href="{% url 'logout' %}">Logout</a>
+                            <form method="post" action="{% url 'logout' %}">
+                                {% csrf_token %}
+                                <button type="submit" class="nav-link nav-link-button">Logout</button>
+                            </form>
                         </li>
                         <li class="nav-item">
                             <div class="nav-link disabled">Logged in as
@@ -100,7 +93,7 @@
                     {% endif %}
                 {% endif %}
                 </ul>
-                <div class="navbar-nav ml-auto">
+                <div class="navbar-nav ms-auto">
                     <input id="light-switch" type="checkbox" checked data-toggle="switchbutton" data-onstyle="outline-secondary" data-offstyle="secondary" data-onlabel="Light" data-offlabel="Dark">
                 </div>
 
@@ -122,13 +115,15 @@
         {% endif %}
         {% endfor %}
 
-        <div class="container-fluid pb-2">
+        <div class="container-fluid pb-2 cb-main">
             {% block page_content %}{% endblock %}
         </div>
 
-        <div class="navbar navbar-themed">
-            <p class="small text-muted mb-0">By using our site, you acknowledge that you have read and understand our <a href="{% url 'privacy'%}">Privacy Policy</a></p>
-            <p class="small text-muted mb-0">Find us on <a href="https://github.com/cardinalitypuzzles/cardboard">GitHub</a></p>
+        <div class="navbar navbar-themed cb-footer">
+            <div class="cb-shell d-flex justify-content-between flex-wrap">
+                <p class="small text-muted mb-0">By using our site, you acknowledge that you have read and understand our <a href="{% url 'privacy'%}">Privacy Policy</a></p>
+                <p class="small text-muted mb-0">Find us on <a href="https://github.com/cardinalitypuzzles/cardboard">GitHub</a></p>
+            </div>
         </div>
     </body>
 

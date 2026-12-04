@@ -10,27 +10,18 @@ from django.shortcuts import get_object_or_404
 from rest_framework import viewsets
 from rest_framework.permissions import IsAuthenticated
 from rest_framework.response import Response
+from rest_framework.views import APIView
 
 import chat.tasks
 import google_api_lib.tasks
 from answers.models import Answer
+from chat import announcements, mirror
 from chat.models import ChatRoom
 from hunts.models import Hunt
-from puzzles.models import (
-    Puzzle,
-    PuzzleModelError,
-    PuzzleTag,
-    PuzzleTagColor,
-    is_ancestor,
-)
-from puzzles.puzzle_tag import LOCATION_COLOR
+from puzzles.models import Puzzle, PuzzleModelError, is_ancestor
+from puzzles.puzzle_tag import META_COLOR, PuzzleTag, PuzzleTagColor
 
-from .permissions import (
-    AnswerAccessPermission,
-    HuntAccessPermission,
-    PuzzleAccessPermission,
-    PuzzleTagAccessPermission,
-)
+from .permissions import HuntAccessPermission, HuntAdminPermission
 from .serializers import (
     AnswerSerializer,
     HuntSerializer,
@@ -47,13 +38,15 @@ logger = logging.getLogger(__name__)
 
 
 class HuntViewSet(viewsets.ModelViewSet):
-    permission_classes = [IsAuthenticated, HuntAccessPermission]
+    permission_classes = [IsAuthenticated, HuntAdminPermission]
     serializer_class = HuntSerializer
     queryset = Hunt.objects.all()
+    # Keeps every route's hunt reachable the same way, rather than using pk
+    lookup_url_kwarg = "hunt_id"
 
 
 class AnswerViewSet(viewsets.ModelViewSet):
-    permission_classes = [IsAuthenticated, AnswerAccessPermission]
+    permission_classes = [IsAuthenticated, HuntAccessPermission]
     serializer_class = AnswerSerializer
 
     @staticmethod
@@ -69,18 +62,9 @@ class AnswerViewSet(viewsets.ModelViewSet):
     @staticmethod
     def _maybe_update_sheets_title(puzzle):
         if google_api_lib.enabled() and puzzle.sheet:
-            if puzzle.is_solved():
-                solve_label = "BACKSOLVED" if puzzle.is_backsolved() else "SOLVED"
-                answers = ", ".join(puzzle.correct_answers())
-
-                google_api_lib.tasks.rename_sheet.delay(
-                    sheet_url=puzzle.sheet,
-                    name=f"[{solve_label}: {answers}] {puzzle.name}",
-                )
-            else:
-                google_api_lib.tasks.rename_sheet.delay(
-                    sheet_url=puzzle.sheet, name=puzzle.name
-                )
+            google_api_lib.tasks.rename_sheet.delay(
+                sheet_url=puzzle.sheet, name=puzzle.sheet_title()
+            )
 
     def create(self, request, **kwargs):
         puzzle = None
@@ -129,7 +113,7 @@ class AnswerViewSet(viewsets.ModelViewSet):
             answer = self.get_object()
             puzzle = get_object_or_404(Puzzle, pk=self.kwargs["puzzle_id"])
             was_backsolved = puzzle.is_backsolved()
-            answer.delete()
+            answer.hard_delete()
             # If a SOLVED puzzle has no more correct answers, revert status to SOLVING.
             if (
                 not puzzle.guesses.filter(status=Answer.CORRECT)
@@ -148,7 +132,7 @@ class AnswerViewSet(viewsets.ModelViewSet):
                 # remove backsolve tag if puzzle is no longer solved
                 if was_backsolved:
                     backsolve_tag = PuzzleTag.objects.filter(
-                        name=PuzzleTag.BACKSOLVED, hunt=puzzle.hunt
+                        name__iexact=PuzzleTag.BACKSOLVED, hunt=puzzle.hunt
                     )
 
                     puzzle.tags.remove(backsolve_tag[0])
@@ -200,7 +184,7 @@ class AnswerViewSet(viewsets.ModelViewSet):
 
 
 class PuzzleViewSet(viewsets.ModelViewSet):
-    permission_classes = [IsAuthenticated, PuzzleAccessPermission]
+    permission_classes = [IsAuthenticated, HuntAccessPermission]
     serializer_class = PuzzleSerializer
 
     def get_queryset(self):
@@ -329,7 +313,7 @@ class PuzzleViewSet(viewsets.ModelViewSet):
                 if url_changed and google_api_lib.enabled():
                     transaction.on_commit(
                         lambda: google_api_lib.tasks.add_puzzle_link_to_sheet.delay(
-                            new_url, puzzle.sheet, data["name"]
+                            new_url, puzzle.sheet, data.get("name", puzzle.name)
                         )
                     )
                 if puzzle.is_meta and google_api_lib.enabled():
@@ -343,6 +327,25 @@ class PuzzleViewSet(viewsets.ModelViewSet):
                     transaction.on_commit(
                         lambda: chat.tasks.handle_puzzle_meta_change.delay(puzzle.id)
                     )
+
+                if "priority" in data and data["priority"] != puzzle.priority:
+                    old_priority = puzzle.priority
+                    puzzle.priority = data["priority"]
+                    puzzle.save(update_fields=["priority"])
+                    if puzzle.chat_room:
+                        transaction.on_commit(
+                            lambda: chat.tasks.handle_priority_change.delay(
+                                puzzle.id, old_priority, puzzle.priority
+                            )
+                        )
+
+                if "voice_room" in data and data["voice_room"] != puzzle.voice_room:
+                    puzzle.voice_room = data["voice_room"]
+                    puzzle.save(update_fields=["voice_room"])
+                    if puzzle.chat_room:
+                        transaction.on_commit(
+                            lambda: chat.tasks.handle_voice_room_change.delay(puzzle.id)
+                        )
 
                 if (
                     "create_channels" in request.data
@@ -386,7 +389,7 @@ class PuzzleViewSet(viewsets.ModelViewSet):
                         lambda: chat.tasks.create_channels_for_puzzle.delay(puzzle.id)
                     )
             else:
-                logger.warn("Chat room not created for puzzle %s" % name)
+                logger.warning("Chat room not created for puzzle %s" % name)
                 chat_room = None
 
             puzzle = serializer.save(hunt=hunt, chat_room=chat_room)
@@ -402,13 +405,13 @@ class PuzzleViewSet(viewsets.ModelViewSet):
                     lambda: google_api_lib.tasks.create_google_sheets.delay(puzzle.id)
                 )
             else:
-                logger.warn("Sheet not created for puzzle %s" % name)
+                logger.warning("Sheet not created for puzzle %s" % name)
 
         return Response(PuzzleSerializer(puzzle).data)
 
 
 class PuzzleTagViewSet(viewsets.ModelViewSet):
-    permission_classes = [IsAuthenticated, PuzzleTagAccessPermission]
+    permission_classes = [IsAuthenticated, HuntAccessPermission]
     serializer_class = PuzzleTagSerializer
 
     def get_queryset(self):
@@ -461,18 +464,46 @@ class PuzzleTagViewSet(viewsets.ModelViewSet):
         meta = None
         with transaction.atomic():
             puzzle = get_object_or_404(Puzzle, pk=self.kwargs["puzzle_id"])
-            serializer = self.get_serializer(
-                data=request.data, context={"hunt": puzzle.hunt}
+            data = request.data.copy()
+            raw_name = data.get("name", "")
+            trimmed_name = raw_name.strip() if isinstance(raw_name, str) else ""
+            existing_tag = (
+                PuzzleTag.objects.filter(
+                    name__iexact=trimmed_name, hunt=puzzle.hunt
+                ).first()
+                if trimmed_name
+                else None
             )
+            if trimmed_name:
+                reserved_color = PuzzleTag.RESERVED_TAG_COLORS.get(trimmed_name.lower())
+                if existing_tag and existing_tag.is_meta:
+                    data["color"] = META_COLOR
+                elif reserved_color is not None:
+                    data["color"] = reserved_color
+
+            serializer = self.get_serializer(data=data, context={"hunt": puzzle.hunt})
             serializer.is_valid(raise_exception=True)
             tag_name, tag_color = (
                 serializer.validated_data["name"],
                 PuzzleTagColor(serializer.validated_data["color"]),
             )
-            tag, _ = PuzzleTag.objects.get_or_create(name=tag_name, hunt=puzzle.hunt)
+            is_existing_meta = existing_tag is not None and existing_tag.is_meta
+            if not is_existing_meta and tag_color == META_COLOR:
+                return Response(
+                    {"detail": "Cannot assign meta color to a non-meta tag."},
+                    status=400,
+                )
+
+            tag, _ = PuzzleTag.objects.get_or_create(
+                name__iexact=tag_name,
+                hunt=puzzle.hunt,
+                defaults={"name": tag_name, "color": tag_color},
+            )
             if tag.is_meta:
                 # Look up the meta and then add it to puzzle.metas
-                meta = get_object_or_404(Puzzle, name=tag.name, hunt=puzzle.hunt)
+                meta = get_object_or_404(
+                    Puzzle, name__iexact=tag.name, hunt=puzzle.hunt
+                )
                 if is_ancestor(puzzle, meta):
                     return Response(
                         {
@@ -484,10 +515,6 @@ class PuzzleTagViewSet(viewsets.ModelViewSet):
                     # the post m2m hook will add tag
                     puzzle.metas.add(meta)
             else:
-                is_location = tag_color == LOCATION_COLOR
-                PuzzleTag.objects.filter(name=tag_name, hunt=puzzle.hunt).update(
-                    color=tag_color, is_location=is_location
-                )
                 puzzle.tags.add(tag)
                 if (
                     tag.name == PuzzleTag.HIGH_PRIORITY
@@ -524,6 +551,8 @@ class PuzzleTagViewSet(viewsets.ModelViewSet):
 
 
 class PuzzleNotesView(viewsets.ViewSet):
+    permission_classes = [IsAuthenticated, HuntAccessPermission]
+
     def update(self, request, puzzle_id=None):
         puzzle = get_object_or_404(Puzzle, pk=puzzle_id)
         serializer = PuzzleNotesSerializer(
@@ -532,3 +561,92 @@ class PuzzleNotesView(viewsets.ViewSet):
         serializer.is_valid(raise_exception=True)
         serializer.save()
         return Response(PuzzleNotesSerializer(puzzle).data)
+
+
+class PuzzleChatView(APIView):
+    """The puzzle page's chat: GET lists recent messages (fetching the Discord
+    channel's history the first time), POST sends one through Discord."""
+
+    permission_classes = [IsAuthenticated, HuntAccessPermission]
+
+    def _puzzle(self, puzzle_id):
+        return get_object_or_404(
+            Puzzle.objects.select_related("chat_room", "hunt"), pk=puzzle_id
+        )
+
+    def get(self, request, puzzle_id=None):
+        puzzle = self._puzzle(puzzle_id)
+        try:
+            mirror.backfill_history(puzzle)
+        except Exception:
+            # Show what's stored; the next page load tries again.
+            logger.exception("Chat history backfill failed for %s", puzzle_id)
+        room = puzzle.chat_room
+        return Response(
+            {
+                "has_channel": bool(room and room.text_channel_id),
+                "messages": [
+                    mirror.serialize(m) for m in mirror.recent_messages(puzzle)
+                ],
+            }
+        )
+
+    def post(self, request, puzzle_id=None):
+        puzzle = self._puzzle(puzzle_id)
+        content = (request.data.get("content") or "").strip()
+        nonce = str(request.data.get("nonce") or "")[:64]
+        if not content:
+            return Response({"detail": "Message is empty."}, status=400)
+        if len(content) > mirror.MAX_CONTENT_LENGTH:
+            return Response(
+                {"detail": "Discord messages are limited to 2000 characters."},
+                status=400,
+            )
+        room = puzzle.chat_room
+        if room is None or not room.text_channel_id:
+            return Response(
+                {"detail": "This puzzle has no Discord channel."}, status=400
+            )
+        message = mirror.create_outgoing(puzzle, request.user, content, nonce)
+        transaction.on_commit(lambda: chat.tasks.send_chat_message.delay(message.id))
+        return Response(mirror.serialize(message), status=201)
+
+
+class HuntAnnouncementsView(APIView):
+    """The team's announcements (mirrored from Discord). GET lists recent ones
+    with this user's read position; POST {"up_to_id"} marks them read."""
+
+    permission_classes = [IsAuthenticated, HuntAccessPermission]
+    LIMIT = 50
+
+    def get(self, request, hunt_id=None):
+        hunt = get_object_or_404(Hunt.objects.select_related("settings"), pk=hunt_id)
+        try:
+            announcements.backfill(hunt)
+        except Exception:
+            logger.exception("Announcements backfill failed for hunt %s", hunt_id)
+        announcements.mark_existing_read(request.user, hunt)
+        items = list(
+            hunt.announcements.filter(deleted_at__isnull=True).order_by(
+                "-created_at", "-id"
+            )[: self.LIMIT]
+        )
+        return Response(
+            {
+                "announcements": [announcements.serialize(a) for a in items],
+                "last_read_id": announcements.last_read_id(request.user, hunt),
+                "channel_configured": bool(
+                    hunt.settings.discord_team_announcements_channel_id
+                ),
+            }
+        )
+
+    def post(self, request, hunt_id=None):
+        hunt = get_object_or_404(Hunt, pk=hunt_id)
+        try:
+            up_to_id = int(request.data.get("up_to_id"))
+        except (TypeError, ValueError):
+            return Response({"detail": "up_to_id must be a number."}, status=400)
+        return Response(
+            {"last_read_id": announcements.mark_read(request.user, hunt, up_to_id)}
+        )

@@ -6,6 +6,7 @@ from django.db.models import Case, Max, Q, When
 from django.shortcuts import get_object_or_404
 from django.template.defaultfilters import slugify
 from django.utils import timezone
+from guardian.shortcuts import get_users_with_perms
 
 from puzzles.models import Puzzle, PuzzleTag
 
@@ -32,12 +33,27 @@ class Hunt(models.Model):
             ("hunt_access", "Hunt access"),
         )
 
+    def get_hunt(self):
+        """The hunt this object belongs to."""
+        return self
+
     def __str__(self):
         return self.name
 
+    def _available_slug(self):
+        """Two hunts may share a name, so the slug gets a numeric suffix."""
+        limit = self._meta.get_field("slug").max_length
+        base = slugify(self.name)[:limit] or "hunt"
+        slug, n = base, 2
+        while Hunt.objects.filter(slug=slug).exists():
+            suffix = f"-{n}"
+            slug = base[: limit - len(suffix)] + suffix
+            n += 1
+        return slug
+
     def save(self, *args, **kwargs):
         if not self.slug:
-            self.slug = slugify(self.name)
+            self.slug = self._available_slug()
         super().save(*args, **kwargs)
         if not hasattr(self, "settings"):
             HuntSettings.objects.create(hunt=self)
@@ -158,6 +174,15 @@ class Hunt(models.Model):
         minutes_elapsed = (interval_end - interval_start).total_seconds() / 60
         return "{:.2f}".format(round(minutes_elapsed / solved, 2))
 
+    def get_users_with_perm(self, perm):
+        users_perms = get_users_with_perms(self, attach_perms=True)
+        result = []
+        for user, perms in users_perms.items():
+            if perm in perms:
+                result.append(user)
+
+        return result
+
 
 class HuntSettings(models.Model):
     hunt = models.OneToOneField(
@@ -166,7 +191,10 @@ class HuntSettings(models.Model):
         related_name="settings",
     )
 
-    answer_queue_enabled = models.BooleanField(default=False)
+    answer_queue_enabled = models.BooleanField(
+        default=False,
+        help_text="Toggles whether submitted answers go to an answer queue for review instead of immediately marking puzzles solved.",
+    )
 
     #
     # Google-specific settings
@@ -176,11 +204,21 @@ class HuntSettings(models.Model):
     # This should be part of the URL (https://drive.google.com/drive/folders/<folder_id>)
     # This folder is used for login permissions and for puzzle storage.
     # This is where puzzle files will be kept, so it should not be modified by humans
-    google_drive_folder_id = models.CharField(max_length=128, blank=True)
+    google_drive_folder_id = models.CharField(
+        max_length=128,
+        blank=True,
+        verbose_name="Google Drive folder",
+        help_text="The ID or URL of the Google Drive folder where spreadsheets will be stored.",
+    )
 
     # The id of your Google Sheets template file
     # This should be part of the url (https://docs.google.com/spreadsheets/d/<sheet_id>)
-    google_sheets_template_file_id = models.CharField(max_length=128, blank=True)
+    google_sheets_template_file_id = models.CharField(
+        max_length=128,
+        blank=True,
+        verbose_name="Google Sheets template",
+        help_text="The ID or URL of your Google Sheets template file.",
+    )
 
     # The id of a Google Drive folder where template files for this hunt can be found
     # Used as a way to get around #372
@@ -188,10 +226,30 @@ class HuntSettings(models.Model):
     # of the master sheet.
     # TODO: Figure out a better solution to this longer-term, like getting Drive permission on sign-in
     # and using those instead of the service account, or using an add-on somehow
-    google_sheets_template_folder_id = models.CharField(max_length=128, blank=True)
+    google_sheets_template_folder_id = models.CharField(
+        max_length=128,
+        blank=True,
+        verbose_name="Google Sheets template folder ID",
+        help_text=(
+            "the ID of a Google Drive folder where extra Sheet templates can be found. "
+            "If this folder is not empty, Cardboard will rename and move one of these sheets "
+            "when a new puzzle is created, instead of copying the template file. This maybe be "
+            "useful because of #372, where scripts in Google sheets will stop working on new "
+            "sheets if you create too many in one day. This way you can create sheets in advance "
+            "to get around the daily limits."
+        ),
+    )
 
     # A link to the Google Drive folder that solvers can use for misc. files
-    google_drive_human_url = models.URLField(blank=True)
+    google_drive_human_url = models.URLField(
+        blank=True,
+        verbose_name="Google Drive Human URL",
+        help_text=(
+            "the URL of a Google Drive folder where human-generated files can be uploaded. "
+            "This folder is linked at the top of Cardboard. If this value is not set, "
+            "there will not be a link to the folder."
+        ),
+    )
 
     #
     # Discord-specific settings
@@ -201,18 +259,48 @@ class HuntSettings(models.Model):
         help_text="Toggles whether puzzles should have chat channels created by default",
     )
 
+    create_voice_channel_per_puzzle = models.BooleanField(
+        default=False,
+        help_text=(
+            "Toggles whether each puzzle also gets its own Discord voice channel. "
+            "When off, puzzles get a text channel only and solvers join one of the "
+            "shared voice rooms instead."
+        ),
+    )
+
+    discord_voice_rooms_category = models.CharField(
+        max_length=128,
+        default="voice rooms",
+        blank=True,
+        help_text=(
+            "The Discord category holding the shared voice rooms. "
+            '"Sync voice rooms" imports every voice channel in this category.'
+        ),
+    )
+
     discord_guild_id = models.CharField(
         max_length=128,
         blank=True,
+        verbose_name="Discord guild ID",
         help_text='The id of your Discord server. This can be found on the "Widget" page in the Server Settings',
     )
 
     discord_puzzle_announcements_channel_id = models.CharField(
         max_length=128,
         blank=True,
+        verbose_name="Discord puzzle announcements channel ID",
         help_text="""The id of the Discord channel to make puzzle announcements in.
         This channel can get noisy and is recommended to be its own separate channel.
         This ID can be found by enabling Developer Mode in Discord and right-clicking on the channel""",
+    )
+
+    discord_team_announcements_channel_id = models.CharField(
+        max_length=128,
+        blank=True,
+        verbose_name="Discord team announcements channel ID",
+        help_text="""The id of your team's announcements channel. Everything posted there
+        shows up under the bell in Cardboard's header, and pops up for everyone on the site.
+        (Right-click the channel with Developer Mode on, then Copy Channel ID.)""",
     )
 
     discord_metas_category = models.CharField(
@@ -252,5 +340,6 @@ class HuntSettings(models.Model):
 
     active_user_lookback = models.DurationField(
         default=timedelta(minutes=10),
-        help_text="Amount of time to look back for active users of a puzzle.",
+        verbose_name="Active user lookback (s)",
+        help_text="A user is considered active on a puzzle if they've interacted with it within this duration.",
     )

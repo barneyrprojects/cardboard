@@ -16,14 +16,14 @@ from django.db import transaction
 from django.db.models import CharField, F, Value
 from django.db.models.functions import Concat
 from googleapiclient import _auth
-from guardian.shortcuts import assign_perm, get_user_perms
+from guardian.shortcuts import assign_perm
 
 from cardboard.settings import TaskPriority
 from chat.tasks import handle_sheet_created
 from hunts.models import Hunt
 from puzzles.models import Puzzle, PuzzleActivity
 
-from .utils import GoogleApiClientTask, enabled
+from .utils import GoogleApiClientTask, enabled, extract_google_id
 
 logger = logging.getLogger(__name__)
 
@@ -64,7 +64,7 @@ def maybe_get_renamable_sheet_for_puzzle(self, puzzle):
     )
     files = response.get("files", [])
     if len(files) == 0:
-        logger.warn(
+        logger.warning(
             f"The Drive template folder {template_folder_id} for hunt {puzzle.hunt.name} is empty"
         )
         return None
@@ -106,38 +106,45 @@ def transfer_ownership(self, file, template_file_id) -> None:
     default_retry_delay=30,
 )
 def create_google_sheets(self, puzzle_id) -> None:
+    puzzle = Puzzle.objects.select_related("hunt__settings").get(pk=puzzle_id)
+    template_file_id = (
+        puzzle.hunt.settings.google_sheets_template_file_id
+        or settings.GOOGLE_SHEETS_TEMPLATE_FILE_ID
+    )
+    destination_folder_id = (
+        puzzle.hunt.settings.google_drive_folder_id
+        or settings.GOOGLE_DRIVE_HUNT_FOLDER_ID
+    )
+
+    # The Drive calls below could be slow, so they run outside any transaction,
+    # and `puzzle` is stale once they return.
+    existing_file = maybe_get_renamable_sheet_for_puzzle(self, puzzle)
+    if existing_file:
+        new_file = existing_file
+        file_title = None  # a spare template still has its template name
+    else:
+        if not template_file_id:
+            logging.warning(
+                f"Cannot create a sheet for {puzzle.name} as we can't find a sheets template"
+            )
+            return
+        file_title = puzzle.name
+        new_file = create_google_sheets_helper(self, file_title, template_file_id)
+
+    sheet_url = new_file["webViewLink"]
+
     with transaction.atomic():
-        puzzle = Puzzle.objects.select_related("hunt__settings").get(pk=puzzle_id)
-        template_file_id = (
-            puzzle.hunt.settings.google_sheets_template_file_id
-            or settings.GOOGLE_SHEETS_TEMPLATE_FILE_ID
-        )
-        destination_folder_id = (
-            puzzle.hunt.settings.google_drive_folder_id
-            or settings.GOOGLE_DRIVE_HUNT_FOLDER_ID
-        )
-
-        new_file = None
-
-        existing_file = maybe_get_renamable_sheet_for_puzzle(self, puzzle)
-        if existing_file:
-            new_file = existing_file
-        else:
-            if not template_file_id:
-                logging.warn(
-                    f"Cannot create a sheet for {puzzle.name} as we can't find a sheets template"
-                )
-                return
-            new_file = create_google_sheets_helper(self, puzzle.name, template_file_id)
-
-        sheet_url = new_file["webViewLink"]
+        # Re-read puzzle to prevent stale data
+        puzzle = Puzzle.global_objects.select_for_update().get(pk=puzzle_id)
         puzzle.sheet = sheet_url
-        puzzle.save()
+        puzzle.save(update_fields=["sheet"])
+        sheet_title = puzzle.sheet_title()
 
         def post_create_tasks():
-            if existing_file:
-                # We copied over an existing file, but we haven't renamed it yet
-                rename_sheet.delay(sheet_url, puzzle.name)
+            # Handles copying over pre-made files that haven't been renamed,
+            # as well as renames that happened while the sheet was creating
+            if sheet_title != file_title:
+                rename_sheet.delay(sheet_url, sheet_title)
 
             transfer_ownership.delay(new_file, template_file_id)
             add_puzzle_link_to_sheet.delay(puzzle.url, sheet_url, puzzle.name)
@@ -147,11 +154,11 @@ def create_google_sheets(self, puzzle_id) -> None:
                     file_id=new_file["id"], destination_folder_id=destination_folder_id
                 )
             else:
-                logging.warn(
+                logging.warning(
                     f"Cannot move the new puzzle for {puzzle.name} as we can't find a drive folder"
                 )
 
-            if puzzle.chat_room:
+            if puzzle.chat_room and not puzzle.is_deleted:
                 handle_sheet_created.delay(puzzle_id)
 
         # Only run these other tasks if we successfully commit this particular sheet ID
@@ -166,9 +173,7 @@ def extract_id_from_sheets_url(url) -> str:
     https://docs.google.com/spreadsheets/d/<ID>/edit...
     and returns the <ID> portion
     """
-    start = url.find("/d/") + 3
-    end = url.find("/edit")
-    return url[start:end]
+    return extract_google_id(url)
 
 
 @shared_task(base=GoogleApiClientTask, bind=True)
@@ -532,6 +537,7 @@ def get_puzzle_pk_from_drive_item(drive_item_name) -> Optional[int]:
     try:
         puzzle = Puzzle.objects.get(sheet__contains=drive_item_id)
         cache.set(drive_item_name, puzzle.pk, timeout=None)
+        cache.set(puzzle.id, drive_item_name, timeout=None)
         return puzzle.pk
     except Puzzle.DoesNotExist:
         return None
@@ -564,7 +570,7 @@ def update_active_users(self, hunt_id):
     if hunt.last_active_users_update_time:
         last_update_time = hunt.last_active_users_update_time
     else:
-        last_update_time = hunt.start_time
+        last_update_time = min(hunt.start_time, now)
 
     # avoid having to get and process too much data at once
     end = min(last_update_time + datetime.timedelta(minutes=10), now)
@@ -572,7 +578,7 @@ def update_active_users(self, hunt_id):
     if end > hunt.end_time:
         return
 
-    action_filter = "detail.action_detail_case: EDIT"
+    action_filter = "detail.action_detail_case:EDIT"
     time_filter = "time > {} AND time <= {}".format(
         round(last_update_time.timestamp() * 1000), round(end.timestamp() * 1000)
     )
@@ -609,7 +615,7 @@ def update_active_users(self, hunt_id):
                 if (user_pk, puzzle_pk) not in latest:
                     latest[(user_pk, puzzle_pk)] = (timestamp, 1)
                 else:
-                    (current_latest, num_edits) = latest[(user_pk, puzzle_pk)]
+                    current_latest, num_edits = latest[(user_pk, puzzle_pk)]
                     latest[(user_pk, puzzle_pk)] = (
                         max(timestamp, current_latest),
                         num_edits + 1,
@@ -621,11 +627,16 @@ def update_active_users(self, hunt_id):
             body["pageToken"] = response["nextPageToken"]
 
     with transaction.atomic():
+        puzzles = Puzzle.global_objects.in_bulk(
+            {puzzle_pk for (_, puzzle_pk) in latest}
+        )
+        latest = {key: value for key, value in latest.items() if key[1] in puzzles}
+
         user_puzzle_pairs = [
             f"{user_pk}-{puzzle_pk}" for (user_pk, puzzle_pk) in latest.keys()
         ]
-        old_activities = (
-            PuzzleActivity.objects.annotate(
+        old_activities = list(
+            PuzzleActivity.global_objects.annotate(
                 user_puzzle_pair=Concat(
                     F("user_id"), Value("-"), F("puzzle_id"), output_field=CharField()
                 )
@@ -633,34 +644,36 @@ def update_active_users(self, hunt_id):
             .filter(user_puzzle_pair__in=user_puzzle_pairs)
             .select_for_update()
         )
-        old_keys = [(e.user_id, e.puzzle_id) for e in old_activities]
+        old_keys = {(e.user_id, e.puzzle_id) for e in old_activities}
 
-        PuzzleActivity.objects.bulk_create(
-            [
+        new_activities = []
+        for (user_pk, puzzle_pk), (last_edit_time, num_edits) in latest.items():
+            if (user_pk, puzzle_pk) in old_keys:
+                continue
+            puzzle = puzzles[puzzle_pk]
+            # A new row on a deleted puzzle is created already soft-deleted, as part
+            # of the puzzle's deletion, so that restoring the puzzle restores it too.
+            # It should be rare but not impossible to actually reach this
+            new_activities.append(
                 PuzzleActivity(
                     puzzle_id=puzzle_pk,
                     user_id=user_pk,
                     last_edit_time=last_edit_time,
                     num_edits=num_edits,
+                    deleted_at=puzzle.deleted_at,
+                    transaction_id=puzzle.transaction_id,
                 )
-                for (
-                    (user_pk, puzzle_pk),
-                    (last_edit_time, num_edits),
-                ) in latest.items()
-                if (user_pk, puzzle_pk) not in old_keys
-            ],
-        )
+            )
+        PuzzleActivity.global_objects.bulk_create(new_activities)
 
-        updates = []
         for activity in old_activities:
-            (last_edit_time, num_edits) = latest[(activity.user_id, activity.puzzle_id)]
+            last_edit_time, num_edits = latest[(activity.user_id, activity.puzzle_id)]
             activity.last_edit_time = last_edit_time
             activity.num_edits += num_edits
-            updates.append(activity)
 
-        if updates:
-            PuzzleActivity.objects.bulk_update(
-                updates, fields=["last_edit_time", "num_edits"]
+        if old_activities:
+            PuzzleActivity.global_objects.bulk_update(
+                old_activities, fields=["last_edit_time", "num_edits"]
             )
 
         hunt.last_active_users_update_time = end
@@ -682,7 +695,7 @@ def get_file_user_emails(self, file_id) -> List[str]:
     emails = set()
     for perm in permissions:
         if perm["id"] == "anyoneWithLink":
-            return None
+            continue
         email = perm["emailAddress"]
         emails.add(email)
         emails.add(email.lower())
@@ -700,12 +713,15 @@ def sync_drive_permissions_for_hunt(self, hunt_id):
     if not hunt.settings.google_drive_folder_id:
         return
 
+    users_with_access = hunt.get_users_with_perm("hunt_access")
+
     UserModel = get_user_model()
     emails = get_file_user_emails.run(hunt.settings.google_drive_folder_id)
-    users = UserModel.objects.filter(email__in=emails)
-    
-    for user in users:
-        user_hunt_perms = get_user_perms(user, hunt)
+    if not emails:
+        logger.warning("Unable to get Google Drive emails for hunt %s", hunt)
+        return
 
-        if "hunt_access" not in user_hunt_perms:
-            assign_perm("hunt_access", user, hunt)
+    users = UserModel.objects.filter(email__in=emails).exclude(
+        id__in=[user.pk for user in users_with_access]
+    )
+    assign_perm("hunt_access", users, hunt)

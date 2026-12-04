@@ -1,0 +1,15 @@
+{% extends "reactbase.html" %}
+{% load static %}
+
+{% block page_content %}
+
+<div id="app" class="cb-puzzle-page-root">
+    <!-- React loads here -->
+</div>
+
+{{ puzzle_page_config|json_script:"puzzle-page-config" }}
+<script>
+    var CURRENT_HUNT_ID = ({{ hunt_pk }}).toString();
+</script>
+<script src="{% static "puzzle.js" %}"></script>
+{% endblock %}

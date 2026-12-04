@@ -1,0 +1,187 @@
+import React from "react";
+import { Badge, Popover, OverlayTrigger } from "react-bootstrap";
+import { useTranslation } from "react-i18next";
+import { faWrench } from "@fortawesome/free-solid-svg-icons";
+import ClickableIcon from "./ClickableIcon";
+import { IconChevronDown, IconChevronRight } from "@tabler/icons";
+import { faCircle } from "@fortawesome/free-solid-svg-icons";
+import ReactTimeAgo from "react-time-ago";
+
+import { PuzzleRow, TypeIgnoredFontAwesomeIcon } from "./types";
+import { useStore } from "./store";
+
+const getColor = (min_since_edit: number) => {
+  if (min_since_edit <= 5) {
+    return "text-success";
+  } else if (min_since_edit <= 30) {
+    return "text-warning";
+  } else {
+    return "text-danger";
+  }
+};
+
+const LastActive = ({ last_edited_on }: { last_edited_on: string }) => {
+  const { t, i18n } = useTranslation();
+  const last_edited_date = new Date(Date.parse(last_edited_on));
+  const min_since_edit =
+    (Date.now() - last_edited_date.getTime()) / (1000 * 60);
+  const currentLocale = i18n.resolvedLanguage || "en-US";
+  const editedOnPopOver = (
+    <Popover className="bootstrap">
+      <Popover.Body>
+        {t("last-active")}{" "}
+        <ReactTimeAgo date={last_edited_date} locale={currentLocale} />
+      </Popover.Body>
+    </Popover>
+  );
+  return (
+    <>
+      <OverlayTrigger
+        trigger={["hover", "focus"]}
+        placement="right"
+        overlay={editedOnPopOver}
+      >
+        <TypeIgnoredFontAwesomeIcon
+          className={getColor(min_since_edit)}
+          style={{ verticalAlign: "-0.125em" }}
+          icon={faCircle}
+        />
+      </OverlayTrigger>
+    </>
+  );
+};
+
+const PuzzleTitle = ({
+  name,
+  last_edited_on,
+  is_solved,
+  href,
+}: {
+  name: string;
+  last_edited_on: string | null;
+  is_solved: boolean;
+  href: string | null;
+}) => {
+  return (
+    <>
+      {last_edited_on && !is_solved && (
+        <>
+          <LastActive last_edited_on={last_edited_on} />{" "}
+        </>
+      )}
+      {href ? (
+        <a
+          href={href}
+          className="cb-puzzle-link"
+          // On a meta row the surrounding span toggles the group: a click on
+          // the name should open the puzzle instead.
+          onClick={(e) => e.stopPropagation()}
+        >
+          <b>{name}</b>
+        </a>
+      ) : (
+        <b>{name}</b>
+      )}
+    </>
+  );
+};
+
+export default function NameCell({
+  row,
+  value,
+}: {
+  row: PuzzleRow;
+  value: string;
+}) {
+  const huntId = useStore((store) => store.huntSlice.hunt.id);
+  const huntSlug = useStore((store) => store.huntSlice.hunt.slug);
+  const puzzlePageUrl = huntSlug
+    ? `/hunts/${huntSlug}/puzzles/${row.original.id}/`
+    : null;
+  const { showModal } = useStore((store) => store.modalSlice);
+  const { toggleCollapsed } = useStore((store) => store.collapsedPuzzlesSlice);
+  const isExpanded = useStore(
+    (store) =>
+      !store.collapsedPuzzlesSlice.collapsed[CURRENT_HUNT_ID.toString()][row.id]
+  );
+  const [uiHovered, setUiHovered] = React.useState(false);
+  const { t } = useTranslation();
+
+  return (
+    <div
+      style={{
+        paddingLeft: `${row.depth * 2}rem`,
+      }}
+    >
+      <div
+        onMouseEnter={() => {
+          setUiHovered(true);
+        }}
+        onMouseLeave={() => {
+          setUiHovered(false);
+        }}
+        style={{
+          marginBottom: "3px",
+        }}
+      >
+        {row.subRows.length > 0 ? (
+          <span
+            style={{ cursor: "pointer" }}
+            title="Toggle Row Expanded"
+            onClick={(e) => {
+              e.stopPropagation();
+              toggleCollapsed(CURRENT_HUNT_ID.toString(), row.id);
+            }}
+          >
+            {isExpanded ? <IconChevronDown /> : <IconChevronRight />}
+            <PuzzleTitle
+              name={value}
+              last_edited_on={row.original.last_edited_on}
+              is_solved={row.original.status === "SOLVED"}
+              href={puzzlePageUrl}
+            ></PuzzleTitle>
+          </span>
+        ) : (
+          <span>
+            <PuzzleTitle
+              name={value}
+              last_edited_on={row.original.last_edited_on}
+              is_solved={row.original.status === "SOLVED"}
+              href={puzzlePageUrl}
+            ></PuzzleTitle>
+          </span>
+        )}{" "}
+        {row.original.is_meta ? (
+          <>
+            <Badge bg="dark" text="white">
+              {t("meta")}
+            </Badge>{" "}
+          </>
+        ) : null}
+        <div
+          style={{
+            display: "inline-block",
+            visibility: uiHovered ? "visible" : "hidden",
+          }}
+        >
+          <ClickableIcon
+            icon={faWrench}
+            onClick={() =>
+              showModal({
+                type: "EDIT_PUZZLE",
+                props: {
+                  huntId,
+                  puzzleId: row.original.id,
+                  name: row.original.name,
+                  url: row.original.url,
+                  isMeta: row.original.is_meta,
+                  hasChannels: !!row.original.chat_room?.text_channel_url,
+                },
+              })
+            }
+          />
+        </div>
+      </div>
+    </div>
+  );
+}

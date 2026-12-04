@@ -56,8 +56,13 @@ tag_detail = views.PuzzleTagViewSet.as_view(
 )
 
 urlpatterns = [
-    path("v1/hunts/<int:pk>", hunt_detail, name="hunt_detail"),
+    path("v1/hunts/<int:hunt_id>", hunt_detail, name="hunt_detail"),
     path("v1/hunts/<int:hunt_id>/puzzles", puzzle_list, name="puzzle_list"),
+    path(
+        "v1/hunts/<int:hunt_id>/announcements",
+        views.HuntAnnouncementsView.as_view(),
+        name="hunt_announcements",
+    ),
     path(
         "v1/hunts/<int:hunt_id>/puzzles/<int:pk>", puzzle_detail, name="puzzle_detail"
     ),
@@ -72,6 +77,11 @@ urlpatterns = [
         name="answer_detail",
     ),
     path("v1/puzzles/<int:puzzle_id>/notes", notes_detail, name="notes_detail"),
+    path(
+        "v1/puzzles/<int:puzzle_id>/chat",
+        views.PuzzleChatView.as_view(),
+        name="puzzle_chat",
+    ),
     path("v1/puzzles/<int:puzzle_id>/tags", tag_list, name="tag_list"),
     path(
         "v1/puzzles/<int:puzzle_id>/tags/<int:pk>",
