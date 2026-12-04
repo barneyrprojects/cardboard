@@ -119,6 +119,28 @@
                             data-bs-content="Import the voice channels in the voice rooms category of your Discord server (save settings first)."
                         >Sync voice rooms from Discord</button>
                     </div>
+                    {% if voice_rooms_sync %}
+                        {% if voice_rooms_sync.stuck %}
+                            <div class="small text-warning mb-1">
+                                Last sync was requested {{ voice_rooms_sync.at|timesince }} ago
+                                and hasn't run yet. Is the Celery worker running?
+                            </div>
+                        {% elif voice_rooms_sync.state == "queued" %}
+                            <div class="small text-body-secondary mb-1">
+                                Sync in progress… refresh in a few seconds.
+                            </div>
+                        {% elif voice_rooms_sync.state == "error" %}
+                            <div class="small text-danger mb-1">
+                                Last sync ({{ voice_rooms_sync.at|timesince }} ago) failed:
+                                {{ voice_rooms_sync.message }}
+                            </div>
+                        {% else %}
+                            <div class="small text-success mb-1">
+                                Last sync ({{ voice_rooms_sync.at|timesince }} ago):
+                                {{ voice_rooms_sync.message }}
+                            </div>
+                        {% endif %}
+                    {% endif %}
                     {% if voice_rooms %}
                         <ul class="list-unstyled small mb-0">
                         {% for room in voice_rooms %}

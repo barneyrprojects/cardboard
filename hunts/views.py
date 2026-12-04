@@ -17,6 +17,7 @@ from django.views.generic.base import RedirectView
 from guardian.decorators import permission_required_or_403
 from guardian.shortcuts import assign_perm, get_objects_for_user
 
+from chat import voice_sync_status
 from google_api_lib.tasks import sync_drive_permissions_for_hunt
 from puzzles.models import Puzzle, PuzzleTag
 
@@ -98,6 +99,7 @@ def edit(request, hunt_slug):
         "hunt_form": hunt_form,
         "settings_form": settings_form,
         "voice_rooms": hunt.voice_rooms.all(),
+        "voice_rooms_sync": voice_sync_status.get_status(hunt.id),
     }
     return render(request, "edit.html", context)
 
@@ -216,6 +218,7 @@ def sync_voice_rooms(request, hunt_slug):
     elif not hunt.settings.discord_guild_id:
         messages.error(request, "Set the Discord guild ID before syncing voice rooms.")
     else:
+        voice_sync_status.set_status(hunt.id, voice_sync_status.QUEUED)
         chat.tasks.sync_voice_rooms.delay(hunt.id, settings.CHAT_DEFAULT_SERVICE)
         messages.success(
             request,
