@@ -20,6 +20,34 @@ from .models import Answer
 logger = logging.getLogger(__name__)
 
 
+def _announce_solve_change(guess, was_solved):
+    """After the queue marks an answer, do what a direct solve does: post in
+    the puzzle's Discord channel and archive it (or bring it back if a correct
+    answer is taken back), and retitle the sheet. Call inside the transaction."""
+    import chat.tasks
+    from api.views import AnswerViewSet
+
+    puzzle = guess.puzzle
+    is_solved = puzzle.is_solved()
+    if is_solved == was_solved:
+        return
+    if puzzle.chat_room:
+        if is_solved:
+            transaction.on_commit(
+                lambda: chat.tasks.handle_puzzle_solved.delay(puzzle.id, guess.text)
+            )
+            transaction.on_commit(
+                lambda: chat.tasks.cleanup_puzzle_channels.apply_async(
+                    args=(puzzle.id,), countdown=1800  # clean up in 30 minutes
+                )
+            )
+        else:
+            transaction.on_commit(
+                lambda: chat.tasks.handle_puzzle_unsolved.delay(puzzle.id)
+            )
+    transaction.on_commit(lambda: AnswerViewSet._maybe_update_sheets_title(puzzle))
+
+
 @require_POST
 @login_required(login_url="/")
 @permission_required_or_403("hunt_access", (Hunt, "puzzles__guesses", "answer_pk"))
@@ -61,6 +89,7 @@ def answers(request, hunt_slug):
                 answer.status,
                 answer.id,
                 answer.response,
+                answer.puzzle.id,
             ]
             for answer in answer_objects
         ]
@@ -100,6 +129,7 @@ class AnswerView(LoginRequiredMixin, View):
                 )
                 status = status_form.cleaned_data["status"]
                 puzzle_already_solved = len(guess.puzzle.answer) > 0
+                was_solved = guess.puzzle.is_solved()
                 if status == Answer.CORRECT and puzzle_already_solved:
                     messages.warning(
                         request,
@@ -110,6 +140,7 @@ class AnswerView(LoginRequiredMixin, View):
                     )
 
                 guess.set_status(status)
+                _announce_solve_change(guess, was_solved)
 
             if google_api_lib.enabled():
                 if puzzle_already_solved or status == Answer.CORRECT:

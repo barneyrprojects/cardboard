@@ -765,10 +765,11 @@ body:has(.cb-puzzle-page-root) .cb-footer {
 }
 
 /* ---- Site header ---- */
+/* Logo, app name and hunt name match the classic header on the hunts
+   index (48px logo, 1.25rem brand) on every page. */
 .cb-header-hunt {
-  font-size: 0.85rem;
+  font-size: 1.25rem;
   text-decoration: none;
-  padding-top: 2px;
 }
 
 .cb-header-hunt:hover {
@@ -797,10 +798,48 @@ body:has(.cb-puzzle-page-root) .cb-footer {
 
 .cb-account-menu {
   min-width: 16rem;
+  padding-block: 0.5rem;
+}
+
+.cb-account-menu .dropdown-item,
+.cb-account-menu .dropdown-item-text {
+  padding-block: 0.5rem;
+}
+
+.cb-account-menu .dropdown-divider {
+  margin-block: 0.5rem;
 }
 
 .cb-account-section {
-  padding: 0.25rem 1rem 0.5rem;
+  padding: 0.5rem 1rem 0.75rem;
+}
+
+.cb-account-badge {
+  font-size: 0.65rem;
+}
+
+/* ---- Page titles (Team Progress, Answer Queue) ---- */
+.cb-page-title {
+  text-align: center;
+  margin: 2.5rem 0 0.75rem;
+}
+
+/* ---- Answer queue ---- */
+.cb-queue-answer {
+  font-size: 1rem;
+}
+
+.cb-queue-notes {
+  min-width: 10rem;
+}
+
+.cb-queue-table td {
+  vertical-align: middle;
+}
+
+/* Blank, but still a comfortable click target for sorting. */
+.cb-viewers-header {
+  min-width: 2.5rem;
 }
 
 .cb-account-section-title {

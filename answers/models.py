@@ -18,6 +18,9 @@ class Answer(SoftDeleteModel):
     INCORRECT = "INCORRECT"
     PARTIAL = "PARTIAL"
     STATUS_CHOICES = [NEW, SUBMITTED, CORRECT, INCORRECT, PARTIAL]
+    # Still waiting in the answer queue: not yet checked (NEW), or sent to the
+    # hunt and awaiting its reply (SUBMITTED).
+    PENDING_STATUSES = [NEW, SUBMITTED]
 
     # Only applicable if answer queue is enabled. If answer queue is disabled, all
     # created answers should be CORRECT.

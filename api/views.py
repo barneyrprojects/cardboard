@@ -77,7 +77,11 @@ class AnswerViewSet(viewsets.ModelViewSet):
             text = serializer.validated_data["text"]
             answer = Answer(text=text, puzzle=puzzle)
             if puzzle.hunt.settings.answer_queue_enabled:
+                # Waits in the answer queue (status NEW) until someone marks
+                # it correct or incorrect there. (This used to never be saved,
+                # so the queue stayed empty while the puzzle showed Pending.)
                 puzzle.status = Puzzle.PENDING
+                answer.save()
             else:
                 # If no answer queue, we assume that the submitted answer is the
                 # correct answer.
@@ -679,4 +683,29 @@ class HuntAnnouncementsView(APIView):
             return Response({"detail": "up_to_id must be a number."}, status=400)
         return Response(
             {"last_read_id": announcements.mark_read(request.user, hunt, up_to_id)}
+        )
+
+
+class HuntAnswerQueueView(APIView):
+    """For the header: whether the hunt's answer queue is on and how many
+    answers are waiting in it (not yet marked correct, incorrect or partial)."""
+
+    permission_classes = [IsAuthenticated, HuntAccessPermission]
+
+    def get(self, request, hunt_id=None):
+        hunt = get_object_or_404(Hunt.objects.select_related("settings"), pk=hunt_id)
+        enabled = hunt.settings.answer_queue_enabled
+        pending = (
+            Answer.objects.filter(
+                puzzle__hunt=hunt, status__in=Answer.PENDING_STATUSES
+            ).count()
+            if enabled
+            else 0
+        )
+        return Response(
+            {
+                "enabled": enabled,
+                "pending": pending,
+                "url": f"/answers/queue/{hunt.slug}",
+            }
         )
