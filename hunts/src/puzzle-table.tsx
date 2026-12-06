@@ -423,13 +423,14 @@ export const PuzzleTable = React.memo(
             <th className="col-2">{t("table-puzzle-notes")}</th>
             <th></th>
             <th
-              className="cb-sortable-header text-nowrap"
+              className="cb-sortable-header cb-viewers-header text-nowrap"
               role="button"
-              title={t("viewers-sort-toggle")}
+              title={t("viewers-column")}
+              aria-label={t("viewers-sort-toggle")}
               aria-sort={sortBy === "viewers" ? "descending" : "none"}
               onClick={toggleViewersSort}
             >
-              👁{sortBy === "viewers" ? <SortCaret up={false} /> : null}
+              {sortBy === "viewers" ? <SortCaret up={false} /> : null}
             </th>
             <th>{hasVoiceRooms ? t("table-puzzle-voice") : ""}</th>
             <th className="col-2">{t("table-puzzle-answer")}</th>

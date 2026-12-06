@@ -1,232 +1,190 @@
 {% extends "base.html" %}
 
 {% block page_content %}
+<div class="cb-shell cb-queue">
+  <h1 class="cb-page-title">Answer Queue</h1>
+  <p class="text-center text-body-secondary mb-4">
+    {{ hunt_name }} · Answers submitted on puzzle pages wait here until someone
+    checks them with the hunt. ·
+    <a href="{% url 'hunts:all_puzzles_react' hunt_slug %}">Back to hunt</a>
+  </p>
 
-        <script src="https://code.jquery.com/jquery-3.4.1.min.js" integrity="sha256-CSXorXvZcTkaix6Yvo6HppcZGetbYMGWSFlBw8HfCJo=" crossorigin="anonymous"></script><script src="https://cdnjs.cloudflare.com/ajax/libs/popper.js/1.14.3/umd/popper.min.js" integrity="sha384-ZMP7rVo3mIykV+2+9J3UJ46jBk0WLaUAdn689aCwoqbBJiSnjAK/l8WvCWPIPm49" crossorigin="anonymous"></script>
-        <script src="https://stackpath.bootstrapcdn.com/bootstrap/4.1.3/js/bootstrap.min.js" integrity="sha384-ChfqqxuZUCnJSK3+MXmPNIyE6ZbWh2IMqE241rYiqJxyMiZ6OW/JmZQ5stwEULTy" crossorigin="anonymous"></script>
-        <script type="text/javascript" src="https://cdnjs.cloudflare.com/ajax/libs/jquery-treegrid/0.2.0/js/jquery.treegrid.min.js"></script>
-        <link rel="stylesheet" href="https://cdnjs.cloudflare.com/ajax/libs/jquery-treegrid/0.2.0/css/jquery.treegrid.min.css">
-        <link rel="stylesheet" type="text/css" href="https://cdn.datatables.net/1.10.20/css/dataTables.bootstrap4.min.css"/>
-        <script type="text/javascript" src="https://cdn.datatables.net/v/bs4/dt-1.10.20/datatables.min.js"></script>
-        <script src="https://kit.fontawesome.com/cddeb3e966.js" crossorigin="anonymous"></script>
-        <script src="https://cdnjs.cloudflare.com/ajax/libs/moment.js/2.24.0/moment.min.js"></script>
-
-<div class="row justify-content-between" style="margin:10">
-    <div class="col-10">
-        <h1>{{ hunt_name }} - Answer Queue</h1>
-    </div>
-</div>
-
-<div class="px-3 pb-3">
-    <table class="table table-sm" id="queue" style="width:100%">
+  <h2 class="h5 d-flex align-items-center gap-2">
+    Waiting <span class="badge rounded-pill text-bg-danger" id="pending-count">0</span>
+  </h2>
+  <div class="table-responsive">
+    <table class="table table-sm align-middle cb-queue-table">
+      <thead>
+        <tr>
+          <th>Time</th><th>Puzzle</th><th>Answer</th><th>Status</th>
+          <th>Notes</th><th class="text-end">Mark as</th>
+        </tr>
+      </thead>
+      <tbody id="pending"></tbody>
     </table>
+  </div>
+  <p class="text-body-secondary" id="pending-empty">Nothing waiting. New answers appear here within a few seconds.</p>
+
+  <h2 class="h5 mt-5">Checked</h2>
+  <div class="table-responsive">
+    <table class="table table-sm align-middle cb-queue-table">
+      <thead>
+        <tr><th>Time</th><th>Puzzle</th><th>Answer</th><th>Result</th><th>Notes</th></tr>
+      </thead>
+      <tbody id="checked"></tbody>
+    </table>
+  </div>
+  <p class="text-body-secondary" id="checked-empty">No checked answers yet.</p>
 </div>
 
-<script type="text/javascript">
-function getTableClassForAnswerStatus(answerStatus) {
-    if (['SUBMITTED', 'PARTIAL'].includes(answerStatus)) {
-        return 'table-warning';
-    } else if (answerStatus === 'CORRECT') {
-        return 'table-success';
-    } else if (answerStatus === 'INCORRECT') {
-        return 'table-danger';
+<script>
+(function () {
+  const HUNT = "{{ hunt_slug|escapejs }}";
+  const CSRF = "{{ csrf_token }}";
+  const PENDING = ["NEW", "SUBMITTED"];
+  const STATUSES = ["NEW", "SUBMITTED", "CORRECT", "INCORRECT", "PARTIAL"];
+  const LABELS = {
+    NEW: "New", SUBMITTED: "Submitted", CORRECT: "Correct",
+    INCORRECT: "Incorrect", PARTIAL: "Partial",
+  };
+  const BADGES = {
+    NEW: "text-bg-secondary", SUBMITTED: "text-bg-info", CORRECT: "text-bg-success",
+    INCORRECT: "text-bg-danger", PARTIAL: "text-bg-warning",
+  };
+  // Row fields from /answers/queue/<hunt>/answers
+  const TIME = 0, NAME = 1, URL = 2, META = 3, TEXT = 4, STATUS = 5, ID = 6,
+    NOTES = 7, PUZZLE_ID = 8;
+
+  let lastData = "";
+
+  function el(tag, attrs, ...children) {
+    const node = document.createElement(tag);
+    for (const [k, v] of Object.entries(attrs || {})) {
+      if (k === "class") node.className = v;
+      else if (k.startsWith("on")) node.addEventListener(k.slice(2), v);
+      else node.setAttribute(k, v);
     }
-    return '';
-}
-
-function updateRowColor(row, status) {
-    let newClass = getTableClassForAnswerStatus(status);
-    for (const tableClass of ['table-warning', 'table-danger', 'table-success']) {
-        $(row).removeClass(tableClass);
+    for (const child of children) {
+      if (child != null) node.append(child);
     }
-    $(row).addClass(newClass);
-}
+    return node;
+  }
 
-$(document).ready(function() {
-    // table column indices
-    let time = 0,
-        puzzle_name = 1,
-        puzzle_url = 2,
-        puzzle_is_meta = 3,
-        guess = 4,
-        answer_status = 5,
-        id = 6,
-        notes = 7;
+  function post(url, data) {
+    const body = new URLSearchParams({ csrfmiddlewaretoken: CSRF, ...data });
+    return fetch(url, { method: "POST", body }).then((r) => {
+      if (!r.ok) throw new Error(r.status);
+    });
+  }
 
-    let statuses = ['NEW', 'SUBMITTED', 'CORRECT', 'INCORRECT', 'PARTIAL',];
+  function setStatus(row, status) {
+    post(`/answers/queue/${HUNT}/${row[ID]}`, { status })
+      .catch((e) => alert(`Couldn't update that answer (${e.message}).`))
+      .finally(() => reload(true));
+  }
 
-    let table = $('#queue').DataTable( {
-        "data": [],
-        "paging": true,
-        "pageLength": 50,
-        "info": true,
-        "scrollX": true,
-        "scrollY": true,
-        "order": [[ time, "desc" ]],
-        "ordering": false,
-        "createdRow": function(row, data, dataIndex) {
-            $(row).addClass(getTableClassForAnswerStatus(data[answer_status]));
-
-            // register status update handler
-            $('#queue').on('change', `#answer-status-${data[id]}`, function() {
-                let newStatus = $(this).val();
-                updateRowColor(row, newStatus);
-                data[answer_status] = newStatus;
-                $.ajax(`/answers/queue/{{hunt_slug}}/${data[id]}`, {
-                    'data': {
-                        'csrfmiddlewaretoken': '{{csrf_token}}',
-                        'status': newStatus
-                    },
-                    'method': 'POST',
-                    'success': function(response) {
-                        reload();
-                    },
-                    'error': function(response) {
-                        console.log('Got error response when updating answer:', response);
-                        reload();
-                    }
-                });
-            });
-
-            // register notes update handler
-            $('#queue').on('submit', `#notes-${data[id]}`, function(e) {
-                e.preventDefault();
-                // flash the row for visual feedback
-                $(row).hide();
-                $(row).fadeIn('slow');
-                data[notes] = $(this).find('.notes-value').val();
-                $.ajax(`/answers/update_note/${data[id]}`, {
-                    'method': 'POST',
-                    'data': $(this).serialize(),
-                    'success': function(response) {
-                        reload();
-                    },
-                    'error': function(response) {
-                        console.log('Got error when updating notes:', response);
-                        reload();
-                    }
-                });
-            });
-        },
-        "initComplete": function(settings) {
-            reload();
-        },
-        "columnDefs": [
-            {
-                'visible': false,
-                'targets': [id, puzzle_url, puzzle_is_meta],
-            },
-            {
-                'searchable': false,
-                'targets': [id, time, puzzle_url, puzzle_is_meta],
-            },
-            {'title': 'Time', 'targets': time},
-            {'title': 'Puzzle', 'targets': puzzle_name},
-            {'title': 'Answer', 'targets': guess},
-            {'title': 'Status', 'targets': answer_status},
-            {'title': 'Notes', 'targets': notes},
-
-            {'width': '15%', 'targets': [time, answer_status]},
-
-            {
-                'targets': time,
-                'render': function(data, type, row, meta) {
-                    return moment(data).format('MMM D, YYYY, hh:mm a');
-                },
-            },
-            {
-                'targets': puzzle_name,
-                'render': function(data, type, row, meta) {
-                    let result = '<a href="' + row[puzzle_url] + '" target="_blank">' + row[puzzle_name] + '</a>';
-                    if (row[puzzle_is_meta]) {
-                        result += ' <span class="badge badge-dark badge-meta">META</span>';
-                    }
-                    return result;
-                },
-            },
-            {
-                'targets': guess,
-                'render': function(data, type, row, meta) {
-                    return `<p class="text-monospace">${data}</p>`
-                },
-            },
-            {
-                'targets': answer_status,
-                'render': function(data, type, row, meta) {
-                    let result = data;
-                    if (type === 'display') {
-                        result = `
-        <div class="form-group">
-            <select name="status" class="form-control form-control-sm" id="answer-status-${row[id]}">
-    `;
-                        for (const status of statuses) {
-                            result += '<option value="' + status + '"';
-                            if (status === data) {
-                                result += ' selected';
-                            }
-                            result += '>' + status + '</option>\n';
-                        }
-
-                        result += `
-            </select>
-        </div>`;
-                    }
-                    return result;
-                },
-            },
-            {
-                'targets': notes,
-                'render': function(data, type, row, meta) {
-                    let result = `
-<form method="post" class="form-inline" id="notes-${row[id]}">
-    <input type="hidden" name="csrfmiddlewaretoken" value="{{ csrf_token }}">
-    <div class="form-group">
-        <input type="text" name="text" class="notes-value form-control form-control-sm col-xs-4" placeholder="Enter notes here" maxlength="128"`;
-                    if (data) {
-                        result += ` value="${data}"`;
-                    }
-                    result += `>
-        <button type="submit" class="btn btn-outline-primary btn-sm">Submit</button>
-    </div>
-</form>`;
-                    return result;
-                },
-            },
-        ],
-    } );
-
-    function reload() {
-        $.ajax('/answers/queue/{{hunt_slug}}/answers', {
-            'success': function(newdata) {
-                newdata = newdata['data'];
-                olddata = table.data();
-                if (newdata.length !== olddata.length) {
-                    table.clear();
-                    for (const row of newdata) {
-                        table.row.add(row);
-                    }
-                    table.draw(false);
-                    return;
-                }
-
-                // diff row by row, invalidating updated rows
-                newdata.forEach(function(newrow, rowIndex) {
-                    oldrow = olddata[rowIndex];
-                    if (!newrow.every((value, colIndex) => value === oldrow[colIndex])) {
-                        table.row(rowIndex).data(newrow);
-                        table.row(rowIndex).invalidate();
-                    }
-                });
-            },
-            'error': function(response) {
-                console.log('Encountered error making /answers AJAX call:', response);
-            },
-        });
+  function puzzleCell(row) {
+    const cell = el("td", {},
+      el("a", { href: `/hunts/${HUNT}/puzzles/${row[PUZZLE_ID]}/` }, row[NAME]));
+    if (row[META]) cell.append(" ", el("span", { class: "badge text-bg-dark" }, "META"));
+    if (row[URL]) {
+      cell.append(" ", el("a", {
+        href: row[URL], target: "_blank", rel: "noopener noreferrer",
+        class: "small text-body-secondary", title: "Open the puzzle on the hunt site",
+      }, "↗"));
     }
+    return cell;
+  }
 
-    setInterval(function() {
-        reload();
-    }, 3000);
-});
+  function notesCell(row) {
+    const input = el("input", {
+      type: "text", class: "form-control form-control-sm", maxlength: "128",
+      placeholder: "Notes",
+    });
+    input.value = row[NOTES] || "";
+    const save = () => {
+      if (input.value !== (row[NOTES] || "")) {
+        post(`/answers/update_note/${row[ID]}`, { text: input.value })
+          .finally(() => reload(true));
+      }
+    };
+    input.addEventListener("change", save);
+    input.addEventListener("keydown", (e) => { if (e.key === "Enter") input.blur(); });
+    return el("td", { class: "cb-queue-notes" }, input);
+  }
+
+  function common(row) {
+    return [
+      el("td", { class: "text-nowrap small" }, new Date(row[TIME]).toLocaleString([], {
+        weekday: "short", hour: "2-digit", minute: "2-digit",
+      })),
+      puzzleCell(row),
+      el("td", {}, el("code", { class: "cb-queue-answer" }, row[TEXT])),
+    ];
+  }
+
+  function badge(status) {
+    return el("span", { class: `badge ${BADGES[status] || ""}` }, LABELS[status] || status);
+  }
+
+  function pendingRow(row) {
+    const button = (status, cls) =>
+      el("button", { type: "button", class: `btn btn-sm ${cls}`,
+        onclick: () => setStatus(row, status) }, LABELS[status]);
+    const actions = el("div", { class: "d-flex gap-1 justify-content-end flex-wrap" });
+    if (row[STATUS] === "NEW") actions.append(button("SUBMITTED", "btn-outline-info"));
+    actions.append(
+      button("CORRECT", "btn-success"),
+      button("PARTIAL", "btn-outline-warning"),
+      button("INCORRECT", "btn-outline-danger"),
+    );
+    return el("tr", {}, ...common(row), el("td", {}, badge(row[STATUS])),
+      notesCell(row), el("td", {}, actions));
+  }
+
+  function checkedRow(row) {
+    // Mistakes happen: the result can still be changed here.
+    const select = el("select", { class: "form-select form-select-sm",
+      "aria-label": "Result" });
+    for (const status of STATUSES) {
+      const option = el("option", { value: status }, LABELS[status]);
+      if (status === row[STATUS]) option.selected = true;
+      select.append(option);
+    }
+    select.addEventListener("change", () => setStatus(row, select.value));
+    return el("tr", { class: `cb-queue-${row[STATUS].toLowerCase()}` },
+      ...common(row), el("td", {}, select), notesCell(row));
+  }
+
+  function render(rows) {
+    const pending = rows.filter((r) => PENDING.includes(r[STATUS]))
+      .sort((a, b) => (a[TIME] < b[TIME] ? -1 : 1)); // oldest first
+    const checked = rows.filter((r) => !PENDING.includes(r[STATUS]));
+    document.getElementById("pending").replaceChildren(...pending.map(pendingRow));
+    document.getElementById("checked").replaceChildren(...checked.map(checkedRow));
+    document.getElementById("pending-count").textContent = pending.length;
+    document.getElementById("pending-empty").hidden = pending.length > 0;
+    document.getElementById("checked-empty").hidden = checked.length > 0;
+  }
+
+  function reload(force) {
+    // Don't redraw under someone typing a note or choosing a result.
+    const active = document.activeElement;
+    if (!force && active && active.closest && active.closest(".cb-queue-table")) return;
+    fetch(`/answers/queue/${HUNT}/answers`)
+      .then((r) => r.json())
+      .then((json) => {
+        const text = JSON.stringify(json.data);
+        if (force || text !== lastData) {
+          lastData = text;
+          render(json.data);
+        }
+      })
+      .catch((e) => console.log("Couldn't load the answer queue:", e));
+  }
+
+  reload(true);
+  setInterval(() => reload(false), 5000);
+})();
 </script>
 {% endblock %}

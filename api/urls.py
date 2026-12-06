@@ -64,6 +64,11 @@ urlpatterns = [
         name="hunt_announcements",
     ),
     path(
+        "v1/hunts/<int:hunt_id>/answer_queue",
+        views.HuntAnswerQueueView.as_view(),
+        name="hunt_answer_queue",
+    ),
+    path(
         "v1/hunts/<int:hunt_id>/puzzles/<int:pk>", puzzle_detail, name="puzzle_detail"
     ),
     path(

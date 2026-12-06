@@ -3,6 +3,7 @@ import Cookies from "js-cookie";
 import Button from "react-bootstrap/Button";
 import OverlayTrigger from "react-bootstrap/OverlayTrigger";
 import Tooltip from "react-bootstrap/Tooltip";
+import Badge from "react-bootstrap/Badge";
 import Dropdown from "react-bootstrap/Dropdown";
 import { useTranslation } from "react-i18next";
 import { DarkModeToggle } from "./DarkModeToggle";
@@ -13,6 +14,7 @@ import { SolvedStateFilter } from "./solveStateFilter";
 import { VoiceRoomFilterDropdown } from "./VoiceRoomCell";
 import { IconPlus, IconTool, IconUser } from "@tabler/icons";
 import { AnnouncementsBell } from "./Announcements";
+import api from "./api";
 import { useStore } from "./store";
 import type { HuntId } from "./types";
 
@@ -57,12 +59,45 @@ const ChartBarIcon = () => (
   </svg>
 );
 
+interface AnswerQueueState {
+  enabled: boolean;
+  pending: number;
+  url: string;
+}
+
+const QUEUE_POLL_MS = 15 * 1000;
+
+// Whether the hunt's answer queue is on, and how many answers wait in it.
+function useAnswerQueue(huntId: HuntId | null | undefined) {
+  const [queue, setQueue] = React.useState<AnswerQueueState | null>(null);
+  React.useEffect(() => {
+    if (!huntId) return;
+    let cancelled = false;
+    const load = () =>
+      api
+        .getAnswerQueue(huntId)
+        .then((data: AnswerQueueState) => !cancelled && setQueue(data))
+        .catch(() => {
+          // Leave the menu as it was; the next poll tries again.
+        });
+    load();
+    const timer = window.setInterval(load, QUEUE_POLL_MS);
+    return () => {
+      cancelled = true;
+      window.clearInterval(timer);
+    };
+  }, [huntId]);
+  return queue;
+}
+
 // The signed-in account: name, person icon and a caret, opening what used to
 // be the side drawer (settings, links, preferences, logout).
 function AccountMenu() {
   const { t } = useTranslation();
   const hunt = useStore((state) => state.huntSlice.hunt);
   const name = window.LOGGED_IN_NAME || window.LOGGED_IN_USER;
+  const queue = useAnswerQueue(hunt.id);
+  const waiting = queue?.enabled ? queue.pending : 0;
 
   return (
     <Dropdown align="end" autoClose="outside">
@@ -74,6 +109,16 @@ function AccountMenu() {
       >
         <IconUser size={20} />
         <span className="cb-account-name text-truncate">{name}</span>
+        {waiting > 0 ? (
+          <Badge
+            pill
+            bg="danger"
+            className="cb-account-badge"
+            title={t("answer-queue-waiting", { count: waiting })}
+          >
+            {waiting}
+          </Badge>
+        ) : null}
       </Dropdown.Toggle>
       <Dropdown.Menu className="cb-account-menu">
         <Dropdown.ItemText className="small text-body-secondary">
@@ -83,6 +128,23 @@ function AccountMenu() {
         {hunt.is_admin && hunt.slug ? (
           <Dropdown.Item href={`/hunts/${hunt.slug}/edit`}>
             {t("hunt-settings")}
+          </Dropdown.Item>
+        ) : null}
+        {queue?.enabled ? (
+          <Dropdown.Item
+            href={queue.url}
+            className="d-flex align-items-center justify-content-between gap-2"
+          >
+            {t("answer-queue")}
+            {waiting > 0 ? (
+              <Badge
+                pill
+                bg="danger"
+                title={t("answer-queue-waiting", { count: waiting })}
+              >
+                {waiting}
+              </Badge>
+            ) : null}
           </Dropdown.Item>
         ) : null}
         <Dropdown.Item href="/hunts">{t("back-to-index")}</Dropdown.Item>
@@ -184,13 +246,9 @@ export const SiteHeader = ({
             style={{ marginRight: "3rem" }}
           >
             <a href="/" className="me-2 d-flex align-items-center">
-              <img width="26" src={`/static/${window.FAVICON}`} alt="" />
+              <img width="48" src={`/static/${window.FAVICON}`} alt="" />
             </a>
-            <a
-              className="navbar-brand py-0 me-0"
-              href="/"
-              style={{ fontSize: "1.05rem" }}
-            >
+            <a className="navbar-brand py-0 me-0" href="/">
               {window.APP_SHORT_TITLE}
             </a>
             {hunt.name && (

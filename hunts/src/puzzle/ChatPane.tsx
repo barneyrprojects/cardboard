@@ -318,7 +318,7 @@ function Composer({
               submit();
             }
           }}
-          aria-label={t("chat-placeholder")}
+          aria-label={t("chat-input-label")}
         />
         {trimmed.length > MAX_MESSAGE_LENGTH - 200 ? (
           <div

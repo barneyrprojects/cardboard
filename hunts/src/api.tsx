@@ -56,6 +56,10 @@ function retryPuzzleChat(puzzleId: PuzzleId, messageId: number) {
   );
 }
 
+function getAnswerQueue(huntId: HuntId) {
+  return fetch(`${API_PREFIX}/hunts/${huntId}/answer_queue`).then(handleErrors);
+}
+
 function getAnnouncements(huntId: HuntId) {
   return fetch(`${API_PREFIX}/hunts/${huntId}/announcements`).then(
     handleErrors
@@ -218,6 +222,7 @@ export default {
   sendPuzzleChat,
   getPuzzleChatMessage,
   retryPuzzleChat,
+  getAnswerQueue,
   addPuzzle,
   deletePuzzle,
   updatePuzzle,
